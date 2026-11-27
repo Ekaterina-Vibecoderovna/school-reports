@@ -267,6 +267,10 @@
   .cab-mini { display: flex; gap: 12px; align-items: center; width: 100%; border: 0; background: var(--card); color: var(--text); font: inherit; text-align: left; border-radius: 16px; padding: 12px 14px; margin: 0 0 12px; cursor: pointer; }
   .cab-mini .info { flex: 1; min-width: 0; }
   .cab-mini .conv { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pt-conv { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin: -4px 0 12px; }
+  .pt-conv .pt { display: flex; flex-direction: column; gap: 2px; min-width: 0; border: 0; background: var(--card); color: var(--text); font: inherit; text-align: left; border-radius: 14px; padding: 10px 12px; cursor: pointer; }
+  .pt-conv .pt b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .pt-conv .pt .sub { overflow: hidden; text-overflow: ellipsis; }
   .bubble { position: relative; background: var(--soft); border-radius: 14px; padding: 12px 14px; margin: 12px 0 0; font-size: 15px; line-height: 1.4; text-align: center; }
   .bubble::before { content: ""; position: absolute; top: -8px; left: 50%; margin-left: -8px; border: 8px solid transparent; border-top: 0; border-bottom-color: var(--soft); }
   .scale { position: relative; height: 14px; border-radius: 7px; background: var(--soft); margin: 30px 0 40px; }
@@ -578,7 +582,11 @@
     if (v === 'hours') { run(null, () => api('hours', { month, point: 'all' }), (d) => go('hours', { hours: d.hours, month, point: 'all' })); return; }
     if (v === 'widget') { run(null, () => api('widget', {}), (d) => go('widget', { key: d.key })); return; }
     if (v === 'dds') { run(null, () => api('dds', { month, point: 'all' }), (d) => go('dds', { dds: d.dds, month, point: 'all', ch: 'all' })); return; }
-    if (v === 'summary') { run(null, () => api('summary', { month, point: 'all' }), (d) => go('summary', { summary: d.summary, month, point: 'all' })); return; }
+    if (v === 'summary') {
+      const point = (data && data.point) || 'all';
+      run(null, () => api('summary', { month, point }), (d) => go('summary', { summary: d.summary, month, point }));
+      return;
+    }
     go(v, data);
     if (FRESH[v]) refreshInBackground(v);
   }
@@ -813,6 +821,10 @@
       h += `<button class="cab-mini" data-go="summary" type="button">${mascot(mood(sc.conv), 64)}<div class="info">
         <div class="sub">Конверсия школы за ${esc(c.monthLabel)}</div><div class="conv">${pct(sc.conv)}</div>
         <div class="sub">${sc.came ? `пришли ${sc.came} · купили ${sc.bought}` : 'пробных в этом месяце ещё нет'}${sc.plan ? ' · план ' + sc.plan + '%' : ''}</div></div><span class="chev" style="color:var(--hint);font-size:20px">›</span></button>`;
+      // та же конверсия отдельно по точкам; нажатие открывает «Итоги месяца» этой точки
+      if (sc.byPoint && sc.byPoint.length > 1) h += '<div class="pt-conv">' + sc.byPoint.map((x) =>
+        `<button class="pt" data-go="summary" data-pt="${esc(x.point)}" type="button"><span class="sub">${esc(x.point)}</span><b>${pct(x.conv)}</b>
+        <span class="sub">${x.came ? `пришли ${x.came} · купили ${x.bought}` : 'пробных нет'}</span></button>`).join('') + '</div>';
       if (c.month.came) h += `<button class="link" data-go="cabinet" type="button" style="margin:-4px 0 12px 4px">Мои пробные: ${c.month.came} → ${c.month.bought} (${pct(c.month.conv)}) ›</button>`;
     } else if (!u.isManager || c.month.came) {
       h += `<button class="cab-mini" data-go="cabinet" type="button">${mascot(mood(c.month.conv), 64)}<div class="info">
@@ -1561,6 +1573,9 @@
     const gc = s.growth > 0 ? 'pos' : s.growth < 0 ? 'neg' : '';
     let h = `<div class="kpis"><div class="kpi"><b>${s.total}</b><span>купили</span></div><div class="kpi"><b>${s.cancels}</b><span>отменили</span></div>` +
       `<div class="kpi"><b class="${gc}">${s.growth > 0 ? '+' : ''}${s.growth}</b><span>прирост</span></div></div>`;
+    if (s.byPoint && s.byPoint.length > 1) h += '<div class="card"><h2>По точкам</h2>' +
+      table(['Точка', 'Конв.', 'Пришли', 'Купили', 'Прирост'], s.byPoint.map((x) => [x.point, pct(x.conv), x.came, x.bought, (x.growth > 0 ? '+' : '') + x.growth])) +
+      '<div class="hint">Конверсия = купили (сразу и после звонка) ÷ пришли на пробное. Подробно по одной точке — выберите её вверху.</div></div>';
     h += '<div class="card"><h2>Пробные и продажи</h2>' + kv('Регистраций на пробное', s.registrations) + kv('Пришли на пробное', s.came) +
       kv('Купили сразу', s.boughtNow) + kv('Купили после звонка', s.late) + kv('Купили без пробного', s.noTrial) + kv('Оплачено на месте', money(s.paid)) +
       kv('Конверсия пробных', pct(s.conv) + (s.plan != null ? ' (план ' + s.plan + '%)' : '')) + kv('В «Добить»', s.waiting) + '</div>';
@@ -1591,7 +1606,7 @@
   $app.addEventListener('click', async (e) => {
     const el = e.target.closest('[data-go],[data-act]');
     if (!el || el.disabled) return;
-    if (el.dataset.go) { e.preventDefault(); openView(el.dataset.go, el.dataset.type ? { type: el.dataset.type } : {}); return; }
+    if (el.dataset.go) { e.preventDefault(); openView(el.dataset.go, el.dataset.type ? { type: el.dataset.type } : el.dataset.pt ? { point: el.dataset.pt } : {}); return; }
     const id = el.dataset.id;
     switch (el.dataset.act) {
       case 'back': back(); break;
