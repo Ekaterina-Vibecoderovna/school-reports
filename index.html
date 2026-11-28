@@ -267,10 +267,6 @@
   .cab-mini { display: flex; gap: 12px; align-items: center; width: 100%; border: 0; background: var(--card); color: var(--text); font: inherit; text-align: left; border-radius: 16px; padding: 12px 14px; margin: 0 0 12px; cursor: pointer; }
   .cab-mini .info { flex: 1; min-width: 0; }
   .cab-mini .conv { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .pt-conv { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; margin: -4px 0 12px; }
-  .pt-conv .pt { display: flex; flex-direction: column; gap: 2px; min-width: 0; border: 0; background: var(--card); color: var(--text); font: inherit; text-align: left; border-radius: 14px; padding: 10px 12px; cursor: pointer; }
-  .pt-conv .pt b { font-size: 20px; font-variant-numeric: tabular-nums; }
-  .pt-conv .pt .sub { overflow: hidden; text-overflow: ellipsis; }
   .bubble { position: relative; background: var(--soft); border-radius: 14px; padding: 12px 14px; margin: 12px 0 0; font-size: 15px; line-height: 1.4; text-align: center; }
   .bubble::before { content: ""; position: absolute; top: -8px; left: 50%; margin-left: -8px; border: 8px solid transparent; border-top: 0; border-bottom-color: var(--soft); }
   .scale { position: relative; height: 14px; border-radius: 7px; background: var(--soft); margin: 30px 0 40px; }
@@ -288,6 +284,23 @@
   .chips::-webkit-scrollbar { display: none; }
   .chips button { flex: none; border: 0; border-radius: 16px; padding: 7px 12px; background: var(--card); color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
   .chips button.on { background: var(--accent); color: var(--accent-text); }
+  .chips.sm button { padding: 5px 10px; font-size: 13px; }
+  .chips button .n { opacity: .6; margin-left: 5px; font-variant-numeric: tabular-nums; }
+  .sb .sb-top { display: flex; align-items: flex-start; gap: 8px; }
+  .sb .sb-top .t { flex: 1; min-width: 0; font-weight: 600; font-size: 17px; }
+  .sb .sb-top .link { padding: 0 2px; }
+  .sb-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+  .sb-tags .lb { font-size: 13px; margin-right: 2px; }
+  .chip.hit { background: var(--accent); color: var(--accent-text); }
+  .sb-phone { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; border: 0; border-radius: 12px; background: var(--soft); color: var(--text); font: inherit; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 9px 14px; cursor: pointer; }
+  .sb-phone:active { opacity: .7; }
+  .sb-phone.copied { background: rgba(47, 166, 106, .18); color: #1f7a4c; }
+  .cks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .cks label { position: relative; cursor: pointer; }
+  .cks input { position: absolute; opacity: 0; pointer-events: none; }
+  .cks span { display: inline-block; border-radius: 16px; padding: 7px 12px; background: var(--soft); font-size: 14px; }
+  .cks input:checked + span { background: var(--accent); color: var(--accent-text); }
+  .cks input:checked + span::before { content: "✓ "; }
   .script .t { font-weight: 600; }
   .script .txt { white-space: pre-wrap; margin: 10px 0 0; font-size: 15px; line-height: 1.5; }
 
@@ -323,7 +336,15 @@
   'use strict';
 
   // Адрес веб-приложения Apps Script: «Развернуть» → «Управление развертываниями» → «URL веб-приложения».
-  const API_URL = 'https://script.google.com/macros/s/AKfycbzTmChGoQKUjv7VCf8htMkyDKGHI4EVc0XYf6tjFCOwTHTV_pZGfgo_NBmyWabcXJqs/exec';
+  // Сервер на Google (Apps Script) — работает как раньше
+  const API_OLD = 'https://script.google.com/macros/s/AKfycbzTmChGoQKUjv7VCf8htMkyDKGHI4EVc0XYf6tjFCOwTHTV_pZGfgo_NBmyWabcXJqs/exec';
+  // Новый быстрый сервер (Supabase). Пока строка пустая — все работают через Google.
+  const API_NEW = '';
+  // 'old' — по умолчанию Google, управляющий может включить новый сервер у себя на телефоне (кнопка внизу главной);
+  // 'new' — все на новом сервере (переключатель остаётся, чтобы при сбое вернуться на Google).
+  const API_DEFAULT = 'old';
+  const apiChoice = () => { let v = null; try { v = localStorage.getItem('barabashka:api'); } catch (e) { /* нет памяти */ } return API_NEW && (v || API_DEFAULT) === 'new' ? 'new' : 'old'; };
+  const API_URL = apiChoice() === 'new' ? API_NEW : API_OLD;
 
   const tg = window.Telegram && window.Telegram.WebApp;
   const inTg = !!(tg && tg.initData && tg.platform && tg.platform !== 'unknown');
@@ -379,9 +400,16 @@
 
   // ───────── последние данные на телефоне: приложение открывается сразу ─────────
   const stateKey = () => { const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user; return u && u.id ? 'barabashka:state:' + u.id : ''; };
-  function saveState() { const k = stateKey(); if (k && (base || S)) store.set(k, JSON.stringify({ ts: Date.now(), S: base || S })); }
-  function loadState() {
-    const k = stateKey();
+  // + копия на каждую точку: переключение точки на главной показывает её данные сразу, свежие подтягиваются в фоне
+  function saveState() {
+    const k = stateKey(), st = base || S;
+    if (!k || !st) return;
+    const json = JSON.stringify({ ts: Date.now(), S: st });
+    store.set(k, json);
+    if (st.points && st.points.length > 1 && st.point) store.set(k + ':' + st.point, json);
+  }
+  function loadState(point) {
+    const k = stateKey() && (point ? stateKey() + ':' + point : stateKey());
     if (!k) return null;
     try { const o = JSON.parse(store.get(k) || 'null'); return o && o.S && Date.now() - o.ts < 7 * 864e5 ? o.S : null; } catch (e) { return null; }
   }
@@ -521,7 +549,7 @@
   /** Дождаться, пока всё сохранится (перед отчётом и сменой точки). */
   function drain() { return hasUnsaved() ? new Promise((r) => drainWaiters.push(r)) : Promise.resolve(); }
   // Экраны без полей ввода перерисовываем, когда пришёл ответ; формы не трогаем.
-  const SOFT = { home: true, trials: true, cash: true, books: true, tasks: true, followups: true, lost: true, cabinet: true, cancels: true };
+  const SOFT = { subst: true, home: true, trials: true, cash: true, books: true, tasks: true, followups: true, lost: true, cabinet: true, cancels: true };
   function softRender() {
     if (!S || busy || !SOFT[view] || formFocused() || vd.buying || vd.moving || vd.taking) return;
     const y = window.scrollY;
@@ -563,11 +591,11 @@
   const VIEWS = {
     home: vHome, start: vStart, shiftTime: vShiftTime, cabinet: vCabinet, trials: vTrials, trialForm: vTrialForm,
     followups: vFollowups, lost: vLost, widget: vWidget, history: vHistory, hours: vHours, tasks: vTasks, taskForm: vTaskForm, cash: vCash, cashForm: vCashForm, books: vBooks, bookIn: vBookIn, bookSet: vBookSet,
-    scripts: vScripts, close: vClose, done: vDone, day: vDay, summary: vSummary, dds: vDds, cancels: vCancels,
+    scripts: vScripts, subst: vSubst, substForm: vSubstForm, close: vClose, done: vDone, day: vDay, summary: vSummary, dds: vDds, cancels: vCancels,
   };
-  const PARENT = { cashForm: 'cash', bookIn: 'books', bookSet: 'books', trialForm: 'trials', taskForm: 'tasks' };
-  const FRESH = { close: true, followups: true, lost: true, cash: true, trials: true, cabinet: true, tasks: true, cancels: true };
-  const MANAGER_ONLY = { day: true, summary: true, bookSet: true, hours: true, dds: true };
+  const PARENT = { substForm: 'subst', cashForm: 'cash', bookIn: 'books', bookSet: 'books', trialForm: 'trials', taskForm: 'tasks' };
+  const FRESH = { subst: true, close: true, followups: true, lost: true, cash: true, trials: true, cabinet: true, tasks: true, cancels: true };
+  const MANAGER_ONLY = { substForm: true, day: true, summary: true, bookSet: true, hours: true, dds: true };
 
   function go(v, data) {
     if (MANAGER_ONLY[v] && !S.user.isManager) v = 'home';
@@ -597,6 +625,7 @@
     if (inTg) { try { if (view === 'home') tg.BackButton.hide(); else tg.BackButton.show(); } catch (e) { /* старый клиент */ } }
     if (view === 'close') { updateDiff(); updateBooksLeft(); }
     if (view === 'scripts') renderScripts();
+    if (view === 'subst') renderSubst();
   }
   const head = (title, sub) => `<div class="head">${inTg ? '' : '<button class="back" data-act="back" type="button">‹ Назад</button>'}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 
@@ -816,15 +845,14 @@
         <button class="link center-link" style="margin:-4px auto 12px;padding-top:0" type="button" data-go="widget">📲 Кнопка «＋1» виджетом на экран iPhone ›</button>`;
     }
     if (u.isManager && S.school) {
-      // управляющий и директор: конверсия всей школы, Барабашка — по ней
+      // управляющий и директор: конверсия точки, выбранной сверху (Барабашка — по ней); одна точка — вся школа
       const sc = S.school;
-      h += `<button class="cab-mini" data-go="summary" type="button">${mascot(mood(sc.conv), 64)}<div class="info">
-        <div class="sub">Конверсия школы за ${esc(c.monthLabel)}</div><div class="conv">${pct(sc.conv)}</div>
-        <div class="sub">${sc.came ? `пришли ${sc.came} · купили ${sc.bought}` : 'пробных в этом месяце ещё нет'}${sc.plan ? ' · план ' + sc.plan + '%' : ''}</div></div><span class="chev" style="color:var(--hint);font-size:20px">›</span></button>`;
-      // та же конверсия отдельно по точкам; нажатие открывает «Итоги месяца» этой точки
-      if (sc.byPoint && sc.byPoint.length > 1) h += '<div class="pt-conv">' + sc.byPoint.map((x) =>
-        `<button class="pt" data-go="summary" data-pt="${esc(x.point)}" type="button"><span class="sub">${esc(x.point)}</span><b>${pct(x.conv)}</b>
-        <span class="sub">${x.came ? `пришли ${x.came} · купили ${x.bought}` : 'пробных нет'}</span></button>`).join('') + '</div>';
+      const bp = sc.byPoint && sc.byPoint.length > 1 ? sc.byPoint.find((x) => x.point === S.point) : null;
+      const cv = bp || sc;
+      h += `<button class="cab-mini" data-go="summary"${bp ? ` data-pt="${esc(bp.point)}"` : ''} type="button">${mascot(mood(cv.conv), 64)}<div class="info">
+        <div class="sub">${bp ? 'Конверсия ' + esc(bp.point) : 'Конверсия школы'} за ${esc(c.monthLabel)}</div><div class="conv">${pct(cv.conv)}</div>
+        <div class="sub">${cv.came ? `пришли ${cv.came} · купили ${cv.bought}` : 'пробных в этом месяце ещё нет'}${sc.plan ? ' · план ' + sc.plan + '%' : ''}</div></div><span class="chev" style="color:var(--hint);font-size:20px">›</span></button>`;
+      if (bp) h += `<button class="link" data-go="summary" type="button" style="margin:-4px 0 8px 4px">Вся школа: ${pct(sc.conv)}${sc.came ? ` · пришли ${sc.came} · купили ${sc.bought}` : ''} ›</button>`;
       if (c.month.came) h += `<button class="link" data-go="cabinet" type="button" style="margin:-4px 0 12px 4px">Мои пробные: ${c.month.came} → ${c.month.bought} (${pct(c.month.conv)}) ›</button>`;
     } else if (!u.isManager || c.month.came) {
       h += `<button class="cab-mini" data-go="cabinet" type="button">${mascot(mood(c.month.conv), 64)}<div class="info">
@@ -845,10 +873,13 @@
     const cx = S.cancels && S.cancels.list ? S.cancels.list.filter((x) => x.status === 'Новая' || x.status === 'Дубль?').length : 0;
     const cxWork = S.cancels && S.cancels.list ? S.cancels.list.filter((x) => x.status === 'В работе').length : 0;
     h += `<button class="wide" data-go="cancels" type="button"><span class="ic">🚪</span><span><span class="t">Заявки на отмену</span><br><span class="sub">${cx ? 'новых: ' + cx : 'новых нет'}${cxWork ? ' · в работе: ' + cxWork : ''}</span></span>${cx ? `<span class="badge" style="position:static;margin-left:auto">${cx}</span>` : '<span class="chev">›</span>'}</button>`;
+    const sbN = (S.subst || []).length;
+    h += `<button class="wide" data-go="subst" type="button"><span class="ic">🔁</span><span><span class="t">Учителя на замену</span><br><span class="sub">${sbN ? 'в списке: ' + sbN + ' · ' : ''}поиск по инструменту и языку</span></span><span class="chev">›</span></button>`;
     h += `<button class="wide" data-go="scripts" type="button"><span class="ic">💬</span><span><span class="t">Скрипты продаж</span><br><span class="sub">быстрый поиск: ${S.scripts.length}</span></span><span class="chev">›</span></button>`;
     if (!u.isManager) h += `<button class="wide" data-go="history" type="button"><span class="ic">🗂</span><span><span class="t">Мои отчёты и часы</span><br><span class="sub">история всех смен</span></span><span class="chev">›</span></button>`;
     h += `<button class="btn${sh.open ? '' : ' ghost'}" data-go="close" type="button">🏁 ${sh.open ? 'Закрыть смену и отправить отчёт' : 'Заполнить отчёт за день'}</button>`;
     if (homeIcon === 'missed' || homeIcon === 'unknown') h += '<button class="link center-link" type="button" data-act="addHome">📲 Добавить Барабашку на экран телефона</button>';
+    if (u.isManager && API_NEW) h += `<button class="link center-link" type="button" data-act="apiSwitch">${apiChoice() === 'new' ? '⚡ Новый сервер включён · вернуть Google' : '⚡ Включить новый быстрый сервер на этом телефоне'}</button>`;
     if (u.isManager) {
       h += '<div class="grid mgr" style="margin-top:12px">' + tile('day', '📅', 'Отчёты по дням', 'все за выбранный день') +
         tile('history', '🗂', 'История отчётов', 'каждого сотрудника') + tile('hours', '⏱', 'Часы работы', 'по дням и неделям') +
@@ -1332,6 +1363,89 @@
       ${vd.open === s.i ? `<div class="txt">${esc(s.text)}</div><button class="btn ghost small mt" type="button" data-act="copyScript" data-i="${s.i}">📋 Скопировать</button>` : ''}</div>`).join('')
       : '<div class="card empty">Ничего не найдено<div class="hint">Скрипты добавляются в лист «Скрипты» таблицы.</div></div>';
   }
+  // ── учителя на замену
+  const lc = (x) => String(x == null ? '' : x).toLowerCase();
+  const sbList = () => S.subst || [];
+  /** Все инструменты (или языки): сначала из «Списков», потом встречающиеся у учителей; без повторов. */
+  function sbOptions(key, base) {
+    const out = [], seen = {};
+    (base || []).concat(...sbList().map((t) => t[key] || [])).forEach((x) => { const k = lc(x); if (x && !seen[k]) { seen[k] = true; out.push(x); } });
+    return out;
+  }
+  const sbFilter = () => ({ pt: vd.pt || 'all', inst: vd.inst || '', lang: vd.lang || '', q: lc(vd.q).trim() });
+  function sbMatch(t, f) {
+    if (f.pt !== 'all' && t.points.length && t.points.indexOf(f.pt) < 0) return false;
+    if (f.inst && !t.instruments.some((x) => lc(x) === lc(f.inst))) return false;
+    if (f.lang && !t.languages.some((x) => lc(x) === lc(f.lang))) return false;
+    if (f.q) {
+      const hay = lc([t.name, t.phone, t.comment, t.points.join(' ')].concat(t.instruments, t.languages).join(' '));
+      if (!f.q.split(/\s+/).every((w) => hay.indexOf(w) >= 0)) return false;
+    }
+    return true;
+  }
+  function vSubst() {
+    if (vd.pt === undefined) vd.pt = S.points.length > 1 ? S.point : 'all';
+    let h = head('Учителя на замену', sbList().length ? 'всего ' + sbList().length : '');
+    if (S.user.isManager) h += '<button class="btn ghost small" style="margin:0 0 12px" type="button" data-go="substForm">＋ Добавить учителя</button>';
+    if (S.points.length > 1) {
+      h += `<div class="chips">${[['all', 'Все точки']].concat(S.points.map((p) => [p, p])).map((x) =>
+        `<button type="button" data-act="sbPt" data-value="${esc(x[0])}" class="${vd.pt === x[0] ? 'on' : ''}">${esc(x[1])}</button>`).join('')}</div>`;
+    }
+    h += `<div class="field"><input type="search" id="substSearch" placeholder="🔍 Имя, инструмент, язык, телефон" value="${esc(vd.q || '')}" autocomplete="off"></div>`;
+    return h + '<div id="sbChips"></div><div id="substList"></div>';
+  }
+  function renderSubst() {
+    const box = document.getElementById('substList'), cb = document.getElementById('sbChips');
+    if (!box || !cb) return;
+    const f = sbFilter(), L = sbList();
+    // ряд фильтров: число рядом — сколько учителей найдётся, если нажать
+    const chipRow = (key, act, cur, allLabel) => {
+      const base = L.filter((t) => sbMatch(t, Object.assign({}, f, key === 'instruments' ? { inst: '' } : { lang: '' })));
+      const cnt = (x) => base.filter((t) => t[key].some((y) => lc(y) === lc(x))).length;
+      const items = sbOptions(key, key === 'instruments' ? S.lists.instruments : S.lists.languages)
+        .map((x) => [x, cnt(x)]).filter((x) => x[1] > 0 || lc(x[0]) === lc(cur));
+      if (!items.length) return '';
+      return `<div class="chips sm"><button type="button" data-act="${act}" data-value="" class="${cur ? '' : 'on'}">${allLabel}</button>` +
+        items.map((x) => `<button type="button" data-act="${act}" data-value="${esc(x[0])}" class="${lc(cur) === lc(x[0]) ? 'on' : ''}">${esc(x[0])}<span class="n">${x[1]}</span></button>`).join('') + '</div>';
+    };
+    cb.innerHTML = chipRow('instruments', 'sbInst', f.inst, '🎵 Все инструменты') + chipRow('languages', 'sbLang', f.lang, '🗣 Все языки');
+    const list = L.filter((t) => sbMatch(t, f));
+    const words = f.q ? f.q.split(/\s+/) : [];
+    const hit = (x, cur) => (cur && lc(x) === lc(cur)) || words.some((w) => lc(x).indexOf(w) >= 0);
+    const tags = (arr, cur, icon) => (arr.length ? `<div class="sb-tags"><span class="lb">${icon}</span>${arr.map((x) => `<span class="chip${hit(x, cur) ? ' hit' : ''}">${esc(x)}</span>`).join('')}</div>` : '');
+    const filtered = f.inst || f.lang || f.q || f.pt !== 'all';
+    box.innerHTML = list.length
+      ? `<div class="hint" style="margin:0 4px 8px">${filtered ? 'Найдено: ' + list.length + ' из ' + L.length : 'Общий список: ' + L.length} · нажмите на номер — он скопируется</div>` +
+        list.map((t) => `<div class="card sb"><div class="sb-top"><div class="t">${esc(t.name)}${t.pending ? ' ' + pendingChip : ''}</div>
+          ${S.user.isManager && !t.pending ? `<button class="link" type="button" data-act="editSubst" data-id="${esc(t.id)}" aria-label="Изменить">✏️</button>` : ''}</div>
+          ${tags(t.instruments, f.inst, '🎵')}${tags(t.languages, f.lang, '🗣')}
+          ${t.phone ? `<button class="sb-phone" type="button" data-act="copyPhone" data-phone="${esc(t.phone)}">📋 ${esc(t.phone)}</button>` : ''}
+          <div class="hint" style="margin-top:8px">📍 ${esc(t.points.length ? t.points.join(', ') : 'все точки')}${t.comment ? ' · ' + esc(t.comment) : ''}</div></div>`).join('')
+      : `<div class="card empty">${L.length ? 'Никого не нашли — уберите часть фильтров' : 'Список пока пуст'}<div class="hint">${S.user.isManager ? 'Добавьте учителя кнопкой «＋ Добавить учителя» или в лист «Замены» таблицы.' : 'Учителей на замену добавляет управляющий.'}</div></div>`;
+  }
+  function vSubstForm() {
+    const e = vd.edit;
+    if (!vd.values) {
+      vd.values = e ? { name: e.name, phone: e.phone, comment: e.comment, points: e.points.length ? e.points.slice() : S.points.slice(), instruments: e.instruments.slice(), languages: e.languages.slice() }
+        : { points: S.points.length > 1 ? [S.point] : S.points.slice(), instruments: [], languages: [] };
+    }
+    const V = vd.values;
+    const has = (arr, x) => (arr || []).some((y) => lc(y) === lc(x));
+    const opts = (key, base, cur) => { const o = sbOptions(key, base); (cur || []).forEach((x) => { if (!has(o, x)) o.push(x); }); return o; };
+    const cks = (name, list, cur) => '<div class="cks">' + list.map((x) =>
+      `<label><input type="checkbox" name="${name}" value="${esc(x)}"${has(cur, x) ? ' checked' : ''}><span>${esc(x)}</span></label>`).join('') + '</div>';
+    const other = (name) => `<input name="${name}" type="text" autocomplete="off" placeholder="Другие — через запятую" style="margin-top:8px" value="${esc(V[name] || '')}">`;
+    let h = head(e ? 'Изменить учителя' : 'Учитель на замену') + '<form class="card" data-submit="saveSubst" novalidate>' +
+      input('name', 'Имя и фамилия', { req: true, placeholder: 'Например: Анна Новак' }) +
+      input('phone', 'Телефон', { req: true, type: 'tel', inputmode: 'tel', placeholder: '+420 777 123 456' });
+    if (S.points.length > 1) h += `<div class="field"><span class="lbl">Точки</span>${cks('sbPoint', S.points, V.points)}<span class="hint">Можно отметить несколько</span></div>`;
+    h += `<div class="field"><span class="lbl">Инструменты</span>${cks('sbInst', opts('instruments', S.lists.instruments, V.instruments), V.instruments)}${other('instOther')}</div>`;
+    h += `<div class="field"><span class="lbl">Языки<span class="opt"> · по желанию</span></span>${cks('sbLang', opts('languages', S.lists.languages, V.languages), V.languages)}${other('langOther')}</div>`;
+    h += area('comment', 'Комментарий', { rows: 2, placeholder: 'Например: только вечером, дети от 7 лет' });
+    h += `<button class="btn" type="submit">${e ? 'Сохранить' : 'Добавить в список'}</button>`;
+    if (e) h += `<button class="btn bad mt" type="button" data-act="delSubst" data-id="${esc(e.id)}">🗑 Удалить из списка</button>`;
+    return h + '</form>';
+  }
   async function copyText(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fallback */ }
     const ta = document.createElement('textarea');
@@ -1773,6 +1887,13 @@
         run(el, () => api('widget', { reset: true }), (d) => { vd.key = d.key; render(); toast('Ключ сменён — скопируйте новую ссылку'); });
         break;
       }
+      case 'apiSwitch': {
+        const next = apiChoice() === 'new' ? 'old' : 'new';
+        if (hasUnsaved()) { toast('Подождите, пока всё сохранится', true); break; }
+        try { localStorage.setItem('barabashka:api', next); } catch (e) { /* нет памяти */ }
+        location.reload();
+        break;
+      }
       case 'addHome': {
         try { tg.addToHomeScreen(); } catch (e) { toast('Ваш Telegram пока не умеет добавлять иконку — обновите приложение Telegram', true); }
         break;
@@ -1802,6 +1923,24 @@
       }
       case 'cat': vd.cat = el.dataset.value; vd.open = null; $app.querySelectorAll('.chips button').forEach((b) => b.classList.toggle('on', b === el)); renderScripts(); break;
       case 'openScript': { const i = Number(el.dataset.i); vd.open = vd.open === i ? null : i; renderScripts(); break; }
+      case 'sbPt': vd.pt = el.dataset.value; $app.querySelectorAll('[data-act=sbPt]').forEach((b) => b.classList.toggle('on', b === el)); renderSubst(); break;
+      case 'sbInst': vd.inst = el.dataset.value; renderSubst(); break;
+      case 'sbLang': vd.lang = el.dataset.value; renderSubst(); break;
+      case 'copyPhone': {
+        const ph = el.dataset.phone;
+        const ok = await copyText(ph);
+        if (ok) { haptic('success'); el.classList.add('copied'); setTimeout(() => el.classList.remove('copied'), 1500); }
+        toast(ok ? '📋 Номер скопирован: ' + ph : 'Не получилось скопировать. Номер: ' + ph, !ok);
+        break;
+      }
+      case 'editSubst': { const t = sbList().find((x) => x.id === id); if (t) go('substForm', { edit: t }); break; }
+      case 'delSubst': {
+        const t = sbList().find((x) => x.id === id);
+        if (!(await confirmBox('Удалить «' + (t ? t.name : '') + '» из списка замен?'))) break;
+        save('deleteSubst', { id }, { label: 'удаление учителя на замену', apply: (s) => { s.subst = (s.subst || []).filter((x) => x.id !== id); } });
+        go('subst');
+        break;
+      }
       case 'copyScript': { const ok = await copyText(S.scripts[Number(el.dataset.i)].text); toast(ok ? 'Скопировано 📋' : 'Не получилось скопировать — выделите текст вручную', !ok); break; }
       case 'dayShift': {
         const inp = $app.querySelector('[name=date]');
@@ -1894,6 +2033,29 @@
       }
       case 'history': run(btn, () => api('history', { month: v.hMonth, who: v.hWho || 'all' }), (d) => { vd = { history: d.history, month: v.hMonth, who: v.hWho || 'all' }; render(); }); break;
       case 'hours': run(btn, () => api('hours', { month: v.hrMonth, point: v.hrPoint || 'all' }), (d) => { vd = { hours: d.hours, month: v.hrMonth, point: v.hrPoint || 'all' }; render(); }); break;
+      case 'saveSubst': {
+        const checked = (n) => Array.from(form.querySelectorAll(`[name=${n}]:checked`), (x) => x.value);
+        const split = (x) => String(x || '').split(/[,;]/).map((y) => y.trim()).filter(Boolean);
+        const uniq = (arr) => arr.filter((x, i) => arr.findIndex((y) => lc(y) === lc(x)) === i);
+        const instruments = uniq(checked('sbInst').concat(split(v.instOther)));
+        const languages = uniq(checked('sbLang').concat(split(v.langOther)));
+        const points = S.points.length > 1 ? checked('sbPoint') : S.points.slice();
+        if (!points.length) { toast('Отметьте точку', true); break; }
+        if (!instruments.length) { toast('Отметьте хотя бы один инструмент', true); break; }
+        const values = { name: v.name, phone: v.phone, comment: v.comment, points, instruments, languages };
+        const edit = vd.edit;
+        const id = edit ? edit.id : tmpId();
+        save('saveSubst', Object.assign({}, values, edit ? { id: edit.id } : {}), {
+          label: 'учитель на замену «' + v.name + '»', retry: { view: 'substForm', data: { edit, values } },
+          apply: (s) => {
+            const t = { id, name: v.name.trim(), phone: v.phone.trim(), comment: (v.comment || '').trim(),
+              points: points.length >= s.points.length ? [] : points, instruments, languages, pending: true };
+            s.subst = (s.subst || []).filter((x) => x.id !== id).concat([t]).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+          },
+        });
+        go('subst');
+        break;
+      }
       case 'saveTask': {
         const payload = { title: v.title, description: v.description, assignee: v.assignee, dueDate: v.dueDate, dueTime: v.dueTime };
         const edit = vd.edit;
@@ -1974,6 +2136,13 @@
     if (t.name === 'homePoint') {
       const prev = S.point, want = t.value;
       const setPoint = (p) => { S.point = p; if (base) base.point = p; };
+      // ничего не сохраняется — сразу показываем последнюю копию этой точки (конверсия точки есть в любой копии)
+      if (!hasUnsaved()) {
+        const snap = loadState(want);
+        if (snap && snap.point === want && snap.today === S.today) { S = base = snap; derive(); }
+        else { setPoint(want); }
+        render();
+      }
       // сначала дожидаемся сохранений (они идут на прежнюю точку), потом переключаемся
       run(null, async () => { await drain(); setPoint(want); return api('init'); }, () => render()).then(() => {
         if (S && S.point !== want) { setPoint(prev); render(); }
@@ -1995,6 +2164,7 @@
     if (t.name === 'cashActual') updateDiff();
     if (t.name === 'registrations') t.dataset.auto = '0';
     if (t.dataset.bleft !== undefined) updateBooksLeft();
+    if (t.id === 'substSearch') { vd.q = t.value; renderSubst(); }
     if (t.id === 'scriptSearch') { vd.q = t.value; vd.open = null; renderScripts(); }
     if (t.id === 'lostSearch') { vd.lq = t.value; vd.buying = vd.taking = null; const L = document.getElementById('lostList'); if (L) L.innerHTML = lostItems(); }
   });
