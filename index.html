@@ -339,7 +339,7 @@
   // Сервер на Google (Apps Script) — работает как раньше
   const API_OLD = 'https://script.google.com/macros/s/AKfycbzTmChGoQKUjv7VCf8htMkyDKGHI4EVc0XYf6tjFCOwTHTV_pZGfgo_NBmyWabcXJqs/exec';
   // Новый быстрый сервер (Supabase). Пока строка пустая — все работают через Google.
-  const API_NEW = '';
+  const API_NEW = 'https://twpdcttlhkqpfvopzjoq.supabase.co/functions/v1/barabashka';
   // 'old' — по умолчанию Google, управляющий может включить новый сервер у себя на телефоне (кнопка внизу главной);
   // 'new' — все на новом сервере (переключатель остаётся, чтобы при сбое вернуться на Google).
   const API_DEFAULT = 'old';
@@ -1708,7 +1708,9 @@
 
   function screen(ic, title, html, retry) {
     $app.innerHTML = `<div class="card center-text"><div class="big-ic">${ic}</div><h1>${esc(title)}</h1><div class="sub">${html}</div>` +
-      (retry ? '<button class="btn mt" data-act="retry" type="button">Повторить</button>' : '') + '</div>';
+      (retry ? '<button class="btn mt" data-act="retry" type="button">Повторить</button>' : '') +
+      // Если новый сервер не отвечает — путь назад на Google прямо с экрана ошибки
+      (retry && apiChoice() === 'new' ? '<button class="link center-link" type="button" data-act="apiSwitch">⚡ Новый сервер не отвечает · вернуть Google</button>' : '') + '</div>';
   }
   function showPending(d) {
     $app.innerHTML = `<div class="card center-text">${mascot('sleep', 110)}<h1>Заявка отправлена</h1><div class="sub">Управляющий получил уведомление и откроет вам доступ.</div>
