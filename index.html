@@ -94,6 +94,8 @@
   .seg.wrap { flex-wrap: wrap; }
   .seg.wrap button { flex: 1 1 45%; }
   .seg button.on { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, .14); }
+  .seg .cnt { margin-left: 5px; color: var(--hint); font-weight: 400; font-size: 13px; }
+  .ptseg button { padding: 6px 4px; white-space: nowrap; }
 
   .note { background: var(--soft); border-radius: 12px; padding: 12px; font-size: 14px; margin: 0 0 14px; line-height: 1.4; }
   .kv { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-top: 1px solid var(--sep); }
@@ -664,6 +666,36 @@
   function segButtons(act, options, cur) {
     return `<div class="seg">${options.map((x) => `<button type="button" data-act="${act}" data-value="${esc(x[0])}" class="${x[0] === cur ? 'on' : ''}">${esc(x[1])}</button>`).join('')}</div>`;
   }
+
+  // ── «Добить», «Не купили», «Задачи», «Заявки на отмену»: по точкам или вся школа.
+  // По умолчанию — точка, выбранная на главной; выбор держится, пока на главной не сменят точку.
+  let listPt = null; // null — как на главной; 'all' — вся школа; иначе название точки
+  const itemPts = (x) => (Array.isArray(x.points) ? x.points : x.point ? [x.point] : []); // [] — общая запись, видна в каждой точке
+  function ptOptions(items) {
+    const out = [];
+    S.points.concat(...items.map(itemPts)).forEach((p) => { if (p && out.indexOf(p) < 0) out.push(p); });
+    return out;
+  }
+  function curPt(items) {
+    const pts = ptOptions(items);
+    if (pts.length < 2) return 'all';
+    const v = listPt || S.point;
+    return v === 'all' || pts.indexOf(v) >= 0 ? v : 'all';
+  }
+  const atPt = (x, pt) => { if (pt === 'all') return true; const p = itemPts(x); return !p.length || p.indexOf(pt) >= 0; };
+  function ptSeg(items, pt, count) {
+    const pts = ptOptions(items);
+    if (pts.length < 2) return '';
+    const n = (v) => items.filter((x) => atPt(x, v) && (!count || count(x))).length;
+    return '<div class="seg ptseg">' + pts.concat(['all']).map((v) => `<button type="button" data-act="listPt" data-value="${esc(v)}" class="${v === pt ? 'on' : ''}">` +
+      `${v === 'all' ? 'Вся школа' : esc(v)}<span class="cnt">${n(v)}</span></button>`).join('') + '</div>';
+  }
+  // подпись плитки на главной: «Smíchov: 3 · всего 5» (если точек несколько и есть записи)
+  function ptHint(items, pred) {
+    const L = pred ? items.filter(pred) : items;
+    if (ptOptions(items).length < 2 || !L.length) return '';
+    return `${S.point}: ${L.filter((x) => atPt(x, S.point)).length} · всего ${L.length}`;
+  }
   const formValues = (form) => { const o = {}; new FormData(form).forEach((v, k) => { o[k] = String(v); }); return o; };
   function validate(form) {
     form.querySelectorAll('.field.err').forEach((x) => x.classList.remove('err'));
@@ -864,15 +896,22 @@
     const urgent = S.tasks.filter((t) => !t.done && t.mine && (t.overdue || t.today)).length;
     h += '<div class="grid">' +
       tile('trials', '🎓', 'Пробные и продажи', S.trialsToday.length ? `${u.isManager ? 'сегодня' : 'мои сегодня'}: ${day[0]} → ${day[1]}` : 'итоги пробных') +
-      tile('followups', '📞', 'Добить', 'кого дожать · вся школа', due) +
-      tile('lost', '❌', 'Не купили', 'вся школа, с причинами') +
+      tile('followups', '📞', 'Добить', ptHint(S.followUps) || 'кого дожать · вся школа', due) +
+      tile('lost', '❌', 'Не купили', ptHint(S.lost) || 'вся школа, с причинами') +
       tile('tasks', '📌', 'Задачи', tasksHint(), urgent) +
       tile('cash', '💵', 'Касса', S.cash.expected != null ? money(S.cash.expected) : 'приход и расход') +
       tile('books', '📚', 'Учебники', booksHint()) +
       '</div>';
-    const cx = S.cancels && S.cancels.list ? S.cancels.list.filter((x) => x.status === 'Новая' || x.status === 'Дубль?').length : 0;
-    const cxWork = S.cancels && S.cancels.list ? S.cancels.list.filter((x) => x.status === 'В работе').length : 0;
-    h += `<button class="wide" data-go="cancels" type="button"><span class="ic">🚪</span><span><span class="t">Заявки на отмену</span><br><span class="sub">${cx ? 'новых: ' + cx : 'новых нет'}${cxWork ? ' · в работе: ' + cxWork : ''}</span></span>${cx ? `<span class="badge" style="position:static;margin-left:auto">${cx}</span>` : '<span class="chev">›</span>'}</button>`;
+    const cxL = S.cancels && S.cancels.list ? S.cancels.list : [];
+    const cxNew = (x) => x.status === 'Новая' || x.status === 'Дубль?';
+    const cx = cxL.filter(cxNew).length;
+    const cxWork = cxL.filter((x) => x.status === 'В работе').length;
+    // несколько точек — сначала цифры точки с главной, потом вся школа
+    const cxPt = ptOptions(cxL).length > 1 && (cx || cxWork);
+    const cxHere = cxPt ? cxL.filter((x) => atPt(x, S.point)) : cxL;
+    const cxN = cxHere.filter(cxNew).length, cxW = cxHere.filter((x) => x.status === 'В работе').length;
+    const cxSub = (cxN ? 'новых: ' + cxN : 'новых нет') + (cxW ? ' · в работе: ' + cxW : '');
+    h += `<button class="wide" data-go="cancels" type="button"><span class="ic">🚪</span><span><span class="t">Заявки на отмену</span><br><span class="sub">${cxPt ? esc(S.point) + ': ' + cxSub + ' · всего: ' + [cx ? 'новых ' + cx : '', cxWork ? 'в работе ' + cxWork : ''].filter(Boolean).join(', ') : cxSub}</span></span>${cx ? `<span class="badge" style="position:static;margin-left:auto">${cx}</span>` : '<span class="chev">›</span>'}</button>`;
     const sbN = (S.subst || []).length;
     h += `<button class="wide" data-go="subst" type="button"><span class="ic">🔁</span><span><span class="t">Учителя на замену</span><br><span class="sub">${sbN ? 'в списке: ' + sbN + ' · ' : ''}поиск по инструменту и языку</span></span><span class="chev">›</span></button>`;
     h += `<button class="wide" data-go="scripts" type="button"><span class="ic">💬</span><span><span class="t">Скрипты продаж</span><br><span class="sub">быстрый поиск: ${S.scripts.length}</span></span><span class="chev">›</span></button>`;
@@ -1128,11 +1167,13 @@
   }
   function vFollowups() {
     const F = vd.fuf || 'all';
-    let h = head('Добить', 'Вся школа · кого ещё можно дожать');
+    const pt = curPt(S.followUps);
+    let h = head('Добить', (pt === 'all' ? 'Вся школа' : esc(pt)) + ' · кого ещё можно дожать');
+    h += ptSeg(S.followUps, pt, (f) => F === 'all' || f.mine);
     h += `<div class="seg">${[['all', 'Все'], ['mine', 'Мои']].map(([k, l]) => `<button type="button" data-act="fuf" data-value="${k}" class="${F === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-    const list = S.followUps.filter((f) => F === 'all' || f.mine);
+    const list = S.followUps.filter((f) => (F === 'all' || f.mine) && atPt(f, pt));
     if (!list.length) {
-      return h + `<div class="card empty">${F === 'mine' ? 'У вас сейчас никого 👍' : 'Сейчас добивать некого 👍'}<div class="hint">Сюда попадают клиенты из итогов пробного («⏳ Оплатит позже» или «📞 Нужно дожать») и из «❌ Не купили» — кнопкой «В добить».</div></div>`;
+      return h + `<div class="card empty">${F === 'mine' ? 'У вас сейчас никого' : 'Сейчас добивать некого'}${pt === 'all' ? '' : ' в ' + esc(pt)} 👍<div class="hint">Сюда попадают клиенты из итогов пробного («⏳ Оплатит позже» или «📞 Нужно дожать») и из «❌ Не купили» — кнопкой «В добить».</div></div>`;
     }
     const groups = [
       ['Пора связаться', list.filter((f) => f.due)],
@@ -1146,8 +1187,9 @@
   // ── «Не купили» — вся школа, с причинами
   function lostItems() {
     const q = (vd.lq || '').trim().toLowerCase();
-    const L = S.lost.filter((m) => !q || [m.client, m.reason, m.comment, m.teacher, m.admin, m.point].join(' ').toLowerCase().includes(q));
-    if (!L.length) return `<div class="card empty">${q ? 'Никого не нашли' : 'Список пуст 👍'}</div>`;
+    const pt = curPt(S.lost);
+    const L = S.lost.filter((m) => atPt(m, pt) && (!q || [m.client, m.reason, m.comment, m.teacher, m.admin, m.point].join(' ').toLowerCase().includes(q)));
+    if (!L.length) return `<div class="card empty">${q ? 'Никого не нашли' : 'Список пуст 👍'}${q && pt !== 'all' ? `<div class="hint">Искали только в ${esc(pt)} — переключите на «Вся школа».</div>` : ''}</div>`;
     return L.map((m) => `<div class="card entry">
       <div class="top"><div class="name">${esc(m.client)}</div><span class="chip">${esc(m.date)}</span></div>
       <div class="sub">${esc(m.reason)}${m.comment ? ' — ' + esc(m.comment) : ''}</div>
@@ -1160,7 +1202,8 @@
     </div>`).join('');
   }
   function vLost() {
-    return head('Не купили', 'Вся школа · за последние 45 дней') +
+    const pt = curPt(S.lost);
+    return head('Не купили', (pt === 'all' ? 'Вся школа' : esc(pt)) + ' · за последние 45 дней') + ptSeg(S.lost, pt) +
       `<div class="field"><input type="search" id="lostSearch" placeholder="🔍 Имя, причина, учитель…" value="${esc(vd.lq || '')}" autocomplete="off"></div>` +
       `<div id="lostList">${lostItems()}</div><div class="hint center-text">Контакты ищите в Opus1 по имени.</div>`;
   }
@@ -1255,8 +1298,11 @@
   }
   function vTasks() {
     const f = vd.filter || 'mine';
-    const list = S.tasks.filter((t) => f === 'mine' ? t.mine : f === 'byme' ? t.author === S.user.name : true);
-    let h = head('Задачи') + '<button class="btn" data-go="taskForm" type="button">＋ Новая задача</button><div style="height:12px"></div>';
+    const byF = (t) => (f === 'mine' ? t.mine : f === 'byme' ? t.author === S.user.name : true);
+    const pt = curPt(S.tasks);
+    const list = S.tasks.filter((t) => byF(t) && atPt(t, pt));
+    let h = head('Задачи', pt === 'all' ? '' : esc(pt) + ' · и общие задачи школы') + '<button class="btn" data-go="taskForm" type="button">＋ Новая задача</button><div style="height:12px"></div>';
+    h += ptSeg(S.tasks, pt, (t) => !t.done && byF(t));
     h += segButtons('tfilter', [['mine', 'Мои'], ['byme', 'От меня'], ['all', 'Все']], f);
     const open = list.filter((t) => !t.done);
     const groups = [
@@ -1608,15 +1654,18 @@
     return h + '</div>';
   }
   function vCancels() {
-    const C = S.cancels || { list: [], stats: [] };
-    let h = head('Заявки на отмену', 'Свяжитесь и постарайтесь удержать');
+    const C0 = S.cancels || { list: [], stats: [] };
+    const isOpen = (x) => x.status === 'Новая' || x.status === 'В работе' || x.status === 'Дубль?';
+    const pt = curPt(C0.list.concat(C0.stats));
+    const C = Object.assign({}, C0, { list: C0.list.filter((x) => atPt(x, pt)), stats: C0.stats.filter((s) => atPt(s, pt)) });
+    let h = head('Заявки на отмену', (pt === 'all' ? '' : esc(pt) + ' · ') + 'Свяжитесь и постарайтесь удержать');
+    h += ptSeg(C0.list, pt, isOpen);
     if (C.stats.length) {
       h += `<div class="card"><h2>За ${esc(C.monthLabel || '')}</h2>` + C.stats.map((s) =>
         `<div class="cx-stat">${S.points.length > 1 ? `<b>${esc(s.point)}</b>` : ''}<span>заявок ${s.requests}${s.open ? ' · ждут ответа ' + s.open : ''}</span>` +
         `<span><span class="pos">удержали ${s.stayed}</span> · пауза ${s.paused} · <span class="neg">ушли ${s.gone}</span></span></div>`).join('') +
         '<div class="hint">В прирост точки и ставку идут только «ушли» — подтверждённые отмены.</div></div>';
     }
-    const isOpen = (x) => x.status === 'Новая' || x.status === 'В работе' || x.status === 'Дубль?';
     const open = C.list.filter(isOpen), done = C.list.filter((x) => !isOpen(x) && x.status !== 'Дубль'), dups = C.list.filter((x) => x.status === 'Дубль');
     h += '<h2 class="group">Ждут ответа</h2>' + (open.length ? open.map(cxCard).join('') : '<div class="card empty">Новых заявок нет 👍</div>');
     if (done.length) h += '<h2 class="group">Итоги за последний месяц</h2>' + done.map(cxCard).join('');
@@ -1740,6 +1789,7 @@
       }
       case 'buyOpen': vd.buying = id; vd.moving = null; vd.taking = null; render(); break;
       case 'fuf': vd.fuf = el.dataset.value; vd.buying = vd.moving = null; render(); break;
+      case 'listPt': listPt = el.dataset.value; vd.buying = vd.moving = vd.taking = null; render(); break;
       case 'takeOpen': vd.taking = id; vd.buying = null; render(); break;
       case 'takeCancel': vd.taking = null; render(); break;
       case 'takeSave': {
@@ -2137,6 +2187,7 @@
     if (f) f.classList.remove('err');
     if (t.name === 'homePoint') {
       const prev = S.point, want = t.value;
+      listPt = null; // списки по точкам снова следуют точке с главной
       const setPoint = (p) => { S.point = p; if (base) base.point = p; };
       // ничего не сохраняется — сразу показываем последнюю копию этой точки (конверсия точки есть в любой копии)
       if (!hasUnsaved()) {
