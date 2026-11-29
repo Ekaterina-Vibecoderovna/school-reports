@@ -127,6 +127,8 @@
   .reg-minus { width: 44px; height: 44px; border-radius: 12px; border: 0; background: var(--soft); color: var(--text); font: inherit; font-size: 24px; cursor: pointer; flex: none; }
   .reg-plus { width: auto; flex: none; padding: 0 18px; min-height: 56px; font-size: 17px; margin: 0; }
   .center-link { display: block; margin: 14px auto 0; }
+  .testbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #fff3c4; color: #6b4e00; border-radius: 12px; padding: 9px 12px; margin: 0 0 12px; font-size: 14px; line-height: 1.35; }
+  .testbar button { flex: none; border: 0; border-radius: 9px; background: rgba(0, 0, 0, .08); color: inherit; font: inherit; font-weight: 600; padding: 6px 10px; cursor: pointer; }
   .cx .seg { margin-bottom: 0; }
   .cx-stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; border-bottom: 1px solid rgba(127, 127, 127, .15); font-size: 15px; }
   .cx-stat:last-of-type { border-bottom: 0; }
@@ -347,6 +349,9 @@
   const API_DEFAULT = 'old';
   const apiChoice = () => { let v = null; try { v = localStorage.getItem('barabashka:api'); } catch (e) { /* нет памяти */ } return API_NEW && (v || API_DEFAULT) === 'new' ? 'new' : 'old'; };
   const API_URL = apiChoice() === 'new' ? API_NEW : API_OLD;
+  // 🧪 Тестовый режим управляющего: записи с пометкой TEST видит только он, сообщения Telegram — только ему.
+  // Удаляются потом меню таблицы «🎵 Школа → 🧪 Удалить записи тестового режима».
+  const TEST_MODE = (() => { try { return localStorage.getItem('barabashka:test') === '1'; } catch (e) { return false; } })();
 
   const tg = window.Telegram && window.Telegram.WebApp;
   const inTg = !!(tg && tg.initData && tg.platform && tg.platform !== 'unknown');
@@ -401,7 +406,7 @@
   }
 
   // ───────── последние данные на телефоне: приложение открывается сразу ─────────
-  const stateKey = () => { const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user; return u && u.id ? 'barabashka:state:' + u.id : ''; };
+  const stateKey = () => { const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user; return u && u.id ? 'barabashka:state:' + u.id + (TEST_MODE ? ':test' : '') : ''; };
   // + копия на каждую точку: переключение точки на главной показывает её данные сразу, свежие подтягиваются в фоне
   function saveState() {
     const k = stateKey(), st = base || S;
@@ -431,7 +436,7 @@
 
   // ───────── связь с сервером ─────────
   async function request(action, payload) {
-    const body = JSON.stringify({ action, initData: tg ? tg.initData : '', point: S ? S.point : store.get('point'), payload: payload || {} });
+    const body = JSON.stringify({ action, initData: tg ? tg.initData : '', point: S ? S.point : store.get('point'), payload: payload || {}, test: TEST_MODE || undefined });
     let res;
     try {
       res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body });
@@ -623,12 +628,14 @@
   function back() { go(view === 'done' ? 'home' : (PARENT[view] || 'home')); }
   function render() {
     if (!S) return;
-    $app.innerHTML = failBanner() + VIEWS[view]();
+    $app.innerHTML = testBar() + failBanner() + VIEWS[view]();
     if (inTg) { try { if (view === 'home') tg.BackButton.hide(); else tg.BackButton.show(); } catch (e) { /* старый клиент */ } }
     if (view === 'close') { updateDiff(); updateBooksLeft(); }
     if (view === 'scripts') renderScripts();
     if (view === 'subst') renderSubst();
   }
+  const testBar = () => (TEST_MODE && S && S.user && S.user.isManager
+    ? '<div class="testbar"><span>🧪 <b>Тест</b> · записи видны только вам, сообщения приходят только вам</span><button type="button" data-act="testToggle">Выключить</button></div>' : '');
   const head = (title, sub) => `<div class="head">${inTg ? '' : '<button class="back" data-act="back" type="button">‹ Назад</button>'}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
 
   // ───────── поля форм ─────────
@@ -918,6 +925,7 @@
     if (!u.isManager) h += `<button class="wide" data-go="history" type="button"><span class="ic">🗂</span><span><span class="t">Мои отчёты и часы</span><br><span class="sub">история всех смен</span></span><span class="chev">›</span></button>`;
     h += `<button class="btn${sh.open ? '' : ' ghost'}" data-go="close" type="button">🏁 ${sh.open ? 'Закрыть смену и отправить отчёт' : 'Заполнить отчёт за день'}</button>`;
     if (homeIcon === 'missed' || homeIcon === 'unknown') h += '<button class="link center-link" type="button" data-act="addHome">📲 Добавить Барабашку на экран телефона</button>';
+    if (u.isManager) h += `<button class="link center-link" type="button" data-act="testToggle">${TEST_MODE ? '🧪 Тестовый режим включён · выключить' : '🧪 Тестовый режим — потренироваться, не трогая настоящие данные'}</button>`;
     if (u.isManager && API_NEW) h += `<button class="link center-link" type="button" data-act="apiSwitch">${apiChoice() === 'new' ? '⚡ Новый сервер включён · вернуть Google' : '⚡ Включить новый быстрый сервер на этом телефоне'}</button>`;
     if (u.isManager) {
       h += '<div class="grid mgr" style="margin-top:12px">' + tile('day', '📅', 'Отчёты по дням', 'все за выбранный день') +
@@ -1937,6 +1945,13 @@
       case 'widgetReset': {
         if (!(await confirmBox('Сменить ключ? Старая ссылка перестанет работать, в команде на iPhone нужно будет вставить новую.'))) break;
         run(el, () => api('widget', { reset: true }), (d) => { vd.key = d.key; render(); toast('Ключ сменён — скопируйте новую ссылку'); });
+        break;
+      }
+      case 'testToggle': {
+        if (hasUnsaved()) { toast('Подождите, пока всё сохранится', true); break; }
+        if (!TEST_MODE && !(await confirmBox('Включить тестовый режим? Всё, что вы создадите, получит пометку TEST и будет видно только вам. Сообщения Telegram придут только вам. Настоящие записи менять нельзя. Удалить тест: таблица → «🎵 Школа» → «🧪 Удалить записи тестового режима».'))) break;
+        try { if (TEST_MODE) localStorage.removeItem('barabashka:test'); else localStorage.setItem('barabashka:test', '1'); } catch (e) { toast('Не получилось: телефон не даёт сохранить настройку', true); break; }
+        location.reload();
         break;
       }
       case 'apiSwitch': {
