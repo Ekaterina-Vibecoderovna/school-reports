@@ -460,7 +460,7 @@
     if (!data.ok) throw new Error(data.error || 'Неизвестная ошибка');
     return data;
   }
-  const READS = { init: true, day: true, summary: true, history: true, hours: true, dds: true };
+  const READS = { init: true, day: true, summary: true, history: true, hours: true, dds: true, cxbase: true };
   async function api(action, payload) {
     const data = await request(action, payload);
     // пока что-то сохраняется, свежие данные придут с ответом на сохранение
@@ -598,11 +598,11 @@
   const VIEWS = {
     home: vHome, start: vStart, shiftTime: vShiftTime, cabinet: vCabinet, trials: vTrials, trialForm: vTrialForm,
     followups: vFollowups, lost: vLost, widget: vWidget, history: vHistory, hours: vHours, tasks: vTasks, taskForm: vTaskForm, cash: vCash, cashForm: vCashForm, books: vBooks, bookIn: vBookIn, bookSet: vBookSet,
-    scripts: vScripts, subst: vSubst, substForm: vSubstForm, close: vClose, done: vDone, day: vDay, summary: vSummary, dds: vDds, cancels: vCancels,
+    scripts: vScripts, subst: vSubst, substForm: vSubstForm, close: vClose, done: vDone, day: vDay, summary: vSummary, dds: vDds, cancels: vCancels, cxbase: vCxBase,
   };
-  const PARENT = { substForm: 'subst', cashForm: 'cash', bookIn: 'books', bookSet: 'books', trialForm: 'trials', taskForm: 'tasks' };
+  const PARENT = { cxbase: 'cancels', substForm: 'subst', cashForm: 'cash', bookIn: 'books', bookSet: 'books', trialForm: 'trials', taskForm: 'tasks' };
   const FRESH = { subst: true, close: true, followups: true, lost: true, cash: true, trials: true, cabinet: true, tasks: true, cancels: true };
-  const MANAGER_ONLY = { substForm: true, day: true, summary: true, bookSet: true, hours: true, dds: true };
+  const MANAGER_ONLY = { substForm: true, day: true, summary: true, bookSet: true, hours: true, dds: true, cxbase: true };
 
   function go(v, data) {
     if (MANAGER_ONLY[v] && !S.user.isManager) v = 'home';
@@ -617,6 +617,7 @@
     if (v === 'hours') { run(null, () => api('hours', { month, point: 'all' }), (d) => go('hours', { hours: d.hours, month, point: 'all' })); return; }
     if (v === 'widget') { run(null, () => api('widget', {}), (d) => go('widget', { key: d.key })); return; }
     if (v === 'dds') { run(null, () => api('dds', { month, point: 'all' }), (d) => go('dds', { dds: d.dds, month, point: 'all', ch: 'all' })); return; }
+    if (v === 'cxbase') { run(null, () => api('cxbase', {}), (d) => go('cxbase', { base: d.cxbase.rows, type: 'all', pt: 'all', month: 'all', q: '' })); return; }
     if (v === 'summary') {
       const point = (data && data.point) || 'all';
       run(null, () => api('summary', { month, point }), (d) => go('summary', { summary: d.summary, month, point }));
@@ -931,7 +932,7 @@
       h += '<div class="grid mgr" style="margin-top:12px">' + tile('day', '📅', 'Отчёты по дням', 'все за выбранный день') +
         tile('history', '🗂', 'История отчётов', 'каждого сотрудника') + tile('hours', '⏱', 'Часы работы', 'по дням и неделям') +
         tile('summary', '📊', 'Итоги месяца', 'продажи и бонусы') + '</div>' +
-        `<button class="wide" data-go="dds" type="button"><span class="ic">💸</span><span><span class="t">ДДС — движение денег</span><br><span class="sub">выгрузка за месяц: файл в Telegram</span></span><span class="chev">›</span></button>`;
+        `<button class="wide" data-go="dds" type="button"><span class="ic">💸</span><span><span class="t">ДДС — движение денег</span><br><span class="sub">выгрузка за месяц: файл в Telegram</span></span><span class="chev">›</span></button>` + cxBaseBtn();
     }
     return h;
   }
@@ -1674,6 +1675,7 @@
         `<span><span class="pos">удержали ${s.stayed}</span> · пауза ${s.paused} · <span class="neg">ушли ${s.gone}</span></span></div>`).join('') +
         '<div class="hint">В прирост точки и ставку идут только «ушли» — подтверждённые отмены.</div></div>';
     }
+    if (S.user.isManager) h += cxBaseBtn();
     const open = C.list.filter(isOpen), done = C.list.filter((x) => !isOpen(x) && x.status !== 'Дубль'), dups = C.list.filter((x) => x.status === 'Дубль');
     h += '<h2 class="group">Ждут ответа</h2>' + (open.length ? open.map(cxCard).join('') : '<div class="card empty">Новых заявок нет 👍</div>');
     if (done.length) h += '<h2 class="group">Итоги за последний месяц</h2>' + done.map(cxCard).join('');
@@ -1682,6 +1684,71 @@
       h += vd.tildaKey ? tildaCard() : '<button class="link center-link" type="button" data-act="cxSetup">⚙️ Подключить форму Tilda ›</button>';
     }
     return h;
+  }
+  // ── База отмен и пауз (управляющий, директор): все итоги «Пауза» и «Ушёл» — по типу, точке, месяцу, поиск, файл в Telegram
+  const cxBaseBtn = () => `<button class="wide" data-go="cxbase" type="button"><span class="ic">📇</span><span><span class="t">База отмен и пауз</span><br><span class="sub">все, кто ушёл или взял паузу · по месяцам и точкам · файл</span></span><span class="chev">›</span></button>`;
+  const cxbNorm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const cxbMonth = (k) => (k ? MONTHS[Number(k.slice(5)) - 1] + ' ' + k.slice(0, 4) : 'без даты');
+  function cxbFiltered(skip) {
+    const t = vd.type || 'all', pt = vd.pt || 'all', m = vd.month || 'all', q = cxbNorm(vd.q);
+    return (vd.base || []).filter((x) => (skip === 'type' || t === 'all' || (t === 'pause') === x.pause) && (skip === 'pt' || pt === 'all' || x.point === pt) &&
+      (m === 'all' || x.month === m) && (!q || cxbNorm([x.student, x.contact, x.phone, x.email, x.instrument, x.reason, x.comment].join(' ')).indexOf(q) >= 0));
+  }
+  function cxbSegs() {
+    const t = vd.type || 'all', pt = vd.pt || 'all';
+    const byT = cxbFiltered('type');
+    let h = '<div class="seg">' + [['all', 'Все', byT.length], ['gone', 'Отмены', byT.filter((x) => !x.pause).length], ['pause', 'Паузы', byT.filter((x) => x.pause).length]]
+      .map(([v, l, n]) => `<button type="button" data-act="cxbType" data-value="${v}" class="${v === t ? 'on' : ''}">${l}<span class="cnt">${n}</span></button>`).join('') + '</div>';
+    const pts = [];
+    S.points.concat((vd.base || []).map((x) => x.point)).forEach((p) => { if (p && pts.indexOf(p) < 0) pts.push(p); });
+    if (pts.length > 1) {
+      const byP = cxbFiltered('pt');
+      h += '<div class="seg ptseg">' + ['all'].concat(pts).map((v) => `<button type="button" data-act="cxbPt" data-value="${esc(v)}" class="${v === pt ? 'on' : ''}">` +
+        `${v === 'all' ? 'Вся школа' : esc(v)}<span class="cnt">${v === 'all' ? byP.length : byP.filter((x) => x.point === v).length}</span></button>`).join('') + '</div>';
+    }
+    return h;
+  }
+  function cxbCard(x) {
+    const contacts = [x.contact, x.email].filter(Boolean).map(esc);
+    if (x.phone) contacts.push(`<a href="tel:${esc(x.phone.replace(/[^+\d]/g, ''))}">${esc(x.phone)}</a>`);
+    const when = ['итог ' + (x.doneAt || '—'), x.worker, x.created && x.created !== x.doneAt ? 'заявка ' + x.created : '',
+      x.asked && (x.asked === 'паузу') !== x.pause ? 'просили ' + x.asked : '', x.rating ? 'оценка лекторов ' + x.rating : ''].filter(Boolean).map(esc).join(' · ');
+    return `<div class="card entry cx"><div class="top"><div class="name">${esc(x.student || 'без имени')}</div><span class="chip ${x.pause ? 'wait' : 'due'}">${x.pause ? '⏸ пауза' : '🚪 ушёл'}</span></div>
+      <div class="kind">${[x.instrument, x.sub, S.points.length > 1 ? x.point : '', x.end ? 'последний день ' + x.end : ''].filter(Boolean).map(esc).join(' · ')}</div>
+      ${x.reason ? `<div class="sub">${esc(x.reason)}</div>` : ''}${contacts.length ? `<div class="hint">${contacts.join(' · ')}</div>` : ''}<div class="hint">${when}</div>
+      ${x.comment ? `<div class="sub" style="margin-top:6px">💬 ${esc(x.comment)}</div>` : ''}</div>`;
+  }
+  function cxbList() {
+    const L = cxbFiltered();
+    const np = L.filter((x) => x.pause).length;
+    let h = `<div class="sub" style="margin:0 4px 10px">Найдено: <b>${L.length}</b> · отмены ${L.length - np} · паузы ${np}</div>`;
+    if ((vd.month || 'all') === 'all' && L.length) {
+      const by = {};
+      L.forEach((x) => { const k = x.month || ''; (by[k] = by[k] || [0, 0])[x.pause ? 1 : 0]++; });
+      h += '<div class="card"><h2>По месяцам</h2>' + table(['Месяц', 'Отмены', 'Паузы', 'Всего'], Object.keys(by).sort().reverse().map((k) => [cxbMonth(k), by[k][0], by[k][1], by[k][0] + by[k][1]])) +
+        '<div class="hint">Месяц — когда отметили итог заявки. Только один месяц — выберите его выше.</div></div>';
+    }
+    if (!L.length) return h + '<div class="card empty">Никого не найдено<div class="hint">Смените фильтр, месяц или поиск.</div></div>';
+    const show = vd.more ? L.length : 100;
+    h += L.slice(0, show).map(cxbCard).join('');
+    if (L.length > show) h += `<button class="btn ghost" type="button" data-act="cxbMore">Показать ещё ${L.length - show}</button>`;
+    return h;
+  }
+  function vCxBase() {
+    const all = vd.base || [];
+    let h = head('База отмен и пауз', 'Все, кто ушёл или взял паузу');
+    if (!all.length) return h + '<div class="card empty">Пока никого<div class="hint">Сюда попадают заявки на отмену с итогом «⏸ Пауза» или «❌ Ушёл».</div></div>';
+    const m = vd.month || 'all';
+    const months = [];
+    all.forEach((x) => { if (x.month && months.indexOf(x.month) < 0) months.push(x.month); });
+    months.sort().reverse();
+    h += '<div id="cxbSegs">' + cxbSegs() + '</div>';
+    h += `<div class="card"><label class="field"><span class="lbl">Месяц</span><select id="cxbMonth"><option value="all">Все месяцы</option>` +
+      months.map((k) => `<option value="${k}"${k === m ? ' selected' : ''}>${esc(cxbMonth(k))}</option>`).join('') + '</select></label>' +
+      `<div class="field"><input type="search" id="cxbSearch" placeholder="🔍 Имя, телефон, почта, причина…" value="${esc(vd.q || '')}" autocomplete="off"></div>` +
+      '<button class="btn" type="button" data-act="cxbSend">📤 Файл в Telegram</button>' +
+      '<div class="hint">В файл попадут те, кто сейчас в списке ниже. Чтобы выгрузить всех — «Все», «Вся школа», «Все месяцы» и пустой поиск.</div></div>';
+    return h + '<div id="cxbList">' + cxbList() + '</div>';
   }
   const tildaUrl = () => API_URL + (API_URL.indexOf('?') >= 0 ? '&' : '?') + 'tilda=' + encodeURIComponent(vd.tildaKey || '');
   function tildaCard() {
@@ -1965,6 +2032,12 @@
         try { tg.addToHomeScreen(); } catch (e) { toast('Ваш Telegram пока не умеет добавлять иконку — обновите приложение Telegram', true); }
         break;
       }
+      case 'cxbType': vd.type = el.dataset.value; vd.more = false; render(); break;
+      case 'cxbPt': vd.pt = el.dataset.value; vd.more = false; render(); break;
+      case 'cxbMore': { vd.more = true; const L = document.getElementById('cxbList'); if (L) L.innerHTML = cxbList(); break; }
+      case 'cxbSend':
+        run(el, () => api('cxbase', { send: true, type: vd.type || 'all', point: vd.pt || 'all', month: vd.month || 'all', q: vd.q || '' }), (d) => toast(d.toast));
+        break;
       case 'ddsSend': {
         const f = el.closest('form');
         const month = f.elements.month.value, point = f.elements.ddsPoint ? f.elements.ddsPoint.value : 'all';
@@ -2200,6 +2273,7 @@
     const t = e.target;
     const f = t.closest('.field');
     if (f) f.classList.remove('err');
+    if (t.id === 'cxbMonth') { vd.month = t.value; vd.more = false; render(); return; }
     if (t.name === 'homePoint') {
       const prev = S.point, want = t.value;
       listPt = null; // списки по точкам снова следуют точке с главной
@@ -2234,6 +2308,13 @@
     if (t.dataset.bleft !== undefined) updateBooksLeft();
     if (t.id === 'substSearch') { vd.q = t.value; renderSubst(); }
     if (t.id === 'scriptSearch') { vd.q = t.value; vd.open = null; renderScripts(); }
+    if (t.id === 'cxbSearch') {
+      vd.q = t.value; vd.more = false;
+      const L = document.getElementById('cxbList');
+      if (L) L.innerHTML = cxbList();
+      const G = document.getElementById('cxbSegs');
+      if (G) G.innerHTML = cxbSegs(); // счётчики на кнопках — с учётом поиска
+    }
     if (t.id === 'lostSearch') { vd.lq = t.value; vd.buying = vd.taking = null; const L = document.getElementById('lostList'); if (L) L.innerHTML = lostItems(); }
   });
 
