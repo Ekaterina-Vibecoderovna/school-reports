@@ -113,6 +113,13 @@
   .chip.won { background: rgba(47, 166, 106, .16); color: #1f7a4c; }
   .entry .kind { font-weight: 600; font-size: 14px; margin: 2px 0 4px; }
   .entry .credit { color: var(--text); opacity: .75; }
+  .note-last { font-size: 14px; margin-top: 6px; overflow-wrap: anywhere; }
+  .note-last .hint { display: inline; }
+  .note-acts { display: flex; flex-wrap: wrap; gap: 0 18px; }
+  .note-acts .link { padding: 8px 0 0; font-size: 14px; }
+  .notes { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--sep); }
+  .notes .nh { font-size: 14px; padding: 4px 0; line-height: 1.35; overflow-wrap: anywhere; }
+  .notes .nh .hint { margin-top: 0; font-size: 12px; }
   h2.group { margin: 18px 4px 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--hint); }
   .seg.nbnext { flex-direction: column; }
   .seg.nbnext button { text-align: left; padding: 8px 12px; }
@@ -558,7 +565,7 @@
   // Экраны без полей ввода перерисовываем, когда пришёл ответ; формы не трогаем.
   const SOFT = { subst: true, home: true, trials: true, cash: true, books: true, tasks: true, followups: true, lost: true, cabinet: true, cancels: true };
   function softRender() {
-    if (!S || busy || !SOFT[view] || formFocused() || vd.buying || vd.moving || vd.taking) return;
+    if (!S || busy || !SOFT[view] || formFocused() || vd.buying || vd.moving || vd.taking || vd.noting) return;
     const y = window.scrollY;
     render();
     window.scrollTo(0, y);
@@ -1037,7 +1044,7 @@
       <div class="top"><div class="name">${esc(t.teacher)}</div>${t.pending ? pendingChip : `<div class="sub">${esc(t.time)} · ${esc(t.admin)}</div>`}</div>
       <div class="nums">Пришли <b>${t.came}</b> · купили <b class="pos">${t.bought}</b> · не купили <b>${t.came - t.bought}</b></div>
       ${t.buyers.length ? '<ul class="nblist">' + t.buyers.map((b) => `<li>✅ <b>${esc(b.client)}</b> — ${esc(b.subscription)}${b.paid > 0 ? ' · ' + money(b.paid) + ' (' + esc(String(b.payment).toLowerCase()) + ')' : ' · на месте не оплатил(а)'}</li>`).join('') + '</ul>' : ''}
-      ${t.nonBuyers.length ? '<ul class="nblist">' + t.nonBuyers.map((n) => `<li>❌ <b>${esc(n.client)}</b> — ${esc(n.reason)}${n.comment ? ', ' + esc(n.comment) : ''}${n.status === 'Купил позже' ? ' · ✅ купил позже' : n.next === 'later' ? ' · ⏳ добить: оплатит позже' : n.next === 'work' ? ' · 📞 добить' : ''}${n.remind && n.status !== 'Купил позже' ? ' · 🔔 ' + esc(n.remindAt) : ''}</li>`).join('') + '</ul>' : ''}
+      ${t.nonBuyers.length ? '<ul class="nblist">' + t.nonBuyers.map((n) => `<li>❌ <b>${esc(n.client)}</b> — ${esc(n.reason)}${nbLast(n) ? ', ' + esc(nbLast(n)) : ''}${n.status === 'Купил позже' ? ' · ✅ купил позже' : n.next === 'later' ? ' · ⏳ добить: оплатит позже' : n.next === 'work' ? ' · 📞 добить' : ''}${n.remind && n.status !== 'Купил позже' ? ' · 🔔 ' + esc(n.remindAt) : ''}</li>`).join('') + '</ul>' : ''}
       ${t.comment ? `<div class="hint">💬 ${esc(t.comment)}</div>` : ''}
       ${t.editable ? `<div class="row-btns"><button class="btn ghost small" type="button" data-act="editTrial" data-id="${esc(t.id)}">✏️ Изменить</button><button class="btn bad small" type="button" data-act="del" data-kind="trial" data-id="${esc(t.id)}">🗑 Удалить</button></div>` : ''}
     </div>`).join('');
@@ -1155,6 +1162,32 @@
     });
   }
 
+  // ── комментарии к «не купил(а)»: изначальный (с итога пробного) не меняется, новые добавляются.
+  // В карточке — причина и последний комментарий; «История» раскрывает изначальный и все промежуточные.
+  const nbLast = (x) => { const n = x.notes || []; return n.length ? n[n.length - 1].text : x.comment || ''; };
+  function nbNotes(x) {
+    const n = x.notes || [];
+    let h = `<div class="sub">${esc(x.reason)}${!n.length && x.comment ? ' — ' + esc(x.comment) : ''}</div>`;
+    if (n.length) {
+      const l = n[n.length - 1];
+      h += `<div class="note-last">💬 ${esc(l.text)} <span class="hint">· ${esc(l.who || '')}${l.at ? ', ' + esc(l.at) : ''}</span></div>`;
+    }
+    const hasHistory = n.length > 1 || (n.length && x.comment);
+    const open = hasHistory && vd.notesOpen === x.id;
+    if (open) {
+      h += '<div class="notes">' +
+        `<div class="nh"><div class="hint">Изначально${x.date ? ' · ' + esc(x.date) : ''}${x.admin ? ' · ' + esc(x.admin) : ''}</div>${x.comment ? esc(x.comment) : '<span class="sub">без комментария</span>'}</div>` +
+        n.map((m) => `<div class="nh"><div class="hint">${esc(m.at || '')}${m.who ? (m.at ? ' · ' : '') + esc(m.who) : ''}</div>${esc(m.text)}</div>`).join('') + '</div>';
+    }
+    if (vd.noting === x.id) {
+      return h + `<div class="mt notebox">${area('note_text', n.length || x.comment ? 'Новый комментарий' : 'Комментарий', { req: true, rows: 2, raw: true, value: vd.noteDraft || '', placeholder: 'Например: перезвонила, просит набрать после зарплаты' })}
+        <div class="hint" style="margin:-4px 0 8px">${n.length || x.comment ? 'Прежние комментарии останутся в истории.' : 'Сохранится с вашим именем и временем.'}</div>
+        <div class="two"><button class="btn small ghost" type="button" data-act="noteCancel">Отмена</button><button class="btn small" type="button" data-act="noteSave" data-id="${esc(x.id)}">Сохранить</button></div></div>`;
+    }
+    return h + `<div class="note-acts"><button class="link" type="button" data-act="noteOpen" data-id="${esc(x.id)}">✏️ ${n.length || x.comment ? 'Новый комментарий' : 'Добавить комментарий'}</button>` +
+      (hasHistory ? `<button class="link" type="button" data-act="notesToggle" data-id="${esc(x.id)}">${open ? 'Скрыть историю' : '🕘 История (' + (n.length + (x.comment ? 1 : 0)) + ')'}</button>` : '') + '</div>';
+  }
+
   // ── напоминания о клиентах
   const KIND_LATER = 'оплатит позже';
   function fuCard(f) {
@@ -1164,7 +1197,7 @@
     return `<div class="card entry">
       <div class="top"><div class="name">${esc(f.client)}</div>${when}</div>
       <div class="kind">${later ? '⏳ Оплатит позже' : '📞 Нужно дожать'}</div>
-      <div class="sub">${esc(f.reason)}${f.comment ? ' — ' + esc(f.comment) : ''}</div>
+      ${nbNotes(f)}
       <div class="hint">${esc(f.date)} · ${esc(f.point)} · учитель: ${esc(f.teacher)} · пробное: ${esc(f.admin)}${who}</div>
       ${vd.buying === f.id ? '' : `<div class="hint credit">💰 ${later ? 'Продажа засчитается: ' + esc(f.admin) + ' (проводил(а) пробное)' : 'Продажа — тому, кто дожмёт'}</div>`}
       ${vd.buying === f.id ? buyForm(f, later ? f.admin : S.user.name) : vd.moving === f.id ? `<div class="mt"><div class="two">${input('mdate', 'Новая дата', { type: 'date', req: true, raw: true, value: addDays(S.today, 1) })}${input('mtime', 'Время', { type: 'time', req: true, raw: true })}</div>
@@ -1197,11 +1230,11 @@
   function lostItems() {
     const q = (vd.lq || '').trim().toLowerCase();
     const pt = curPt(S.lost);
-    const L = S.lost.filter((m) => atPt(m, pt) && (!q || [m.client, m.reason, m.comment, m.teacher, m.admin, m.point].join(' ').toLowerCase().includes(q)));
+    const L = S.lost.filter((m) => atPt(m, pt) && (!q || [m.client, m.reason, m.comment, m.teacher, m.admin, m.point].concat((m.notes || []).map((x) => x.text)).join(' ').toLowerCase().includes(q)));
     if (!L.length) return `<div class="card empty">${q ? 'Никого не нашли' : 'Список пуст 👍'}${q && pt !== 'all' ? `<div class="hint">Искали только в ${esc(pt)} — переключите на «Вся школа».</div>` : ''}</div>`;
     return L.map((m) => `<div class="card entry">
       <div class="top"><div class="name">${esc(m.client)}</div><span class="chip">${esc(m.date)}</span></div>
-      <div class="sub">${esc(m.reason)}${m.comment ? ' — ' + esc(m.comment) : ''}</div>
+      ${nbNotes(m)}
       <div class="hint">${esc(m.point)} · учитель: ${esc(m.teacher)} · записал(а): ${esc(m.admin)}</div>
       ${vd.buying === m.id ? buyForm(m, S.user.name) : vd.taking === m.id ? `<div class="mt"><div class="two">${input('tdate', 'Напомнить', { type: 'date', req: true, raw: true, value: addDays(S.today, 1) })}${input('ttime', 'Время', { type: 'time', raw: true, noOpt: true })}</div>
         <div class="hint">Продажа будет ваша, если дожмёте. Без времени — просто попадёт в «Добить».</div>
@@ -1877,7 +1910,7 @@
             const i = s.lost.findIndex((m) => m.id === id);
             if (i < 0) return;
             const m = s.lost.splice(i, 1)[0];
-            s.followUps.push({ id, client: m.client, reason: m.reason, comment: m.comment, teacher: m.teacher, admin: m.admin, point: m.point, date: m.date,
+            s.followUps.push({ id, client: m.client, reason: m.reason, comment: m.comment, notes: m.notes || [], teacher: m.teacher, admin: m.admin, point: m.point, date: m.date,
               worker: s.user.name, mine: true, kind: 'доп. работа', status: 'Добить', remind: !!time, remindAt: time ? ddmm(date) + ' ' + time : '', ts: time ? tsOf(date, time) : 0, due: false });
           },
         });
@@ -1895,6 +1928,27 @@
         box.hidden = v === 'no';
         box.querySelectorAll('input').forEach((x) => { x.disabled = v === 'no'; });
         vd.touched = true;
+        break;
+      }
+      case 'noteOpen': vd.noting = id; vd.noteDraft = ''; render(); { const ta = $app.querySelector('.notebox textarea'); if (ta) ta.focus(); } break;
+      case 'noteCancel': vd.noting = null; vd.noteDraft = ''; render(); break;
+      case 'notesToggle': vd.notesOpen = vd.notesOpen === id ? null : id; render(); break;
+      case 'noteSave': {
+        const ta = el.closest('.notebox').querySelector('textarea');
+        const text = ta.value.replace(/\s+/g, ' ').trim();
+        if (!text) { toast('Напишите комментарий', true); ta.focus(); break; }
+        const who = (S.followUps.concat(S.lost).find((x) => x.id === id) || {}).client || '';
+        save('nbNote', { id, text }, {
+          label: 'комментарий' + (who ? ' · ' + who : ''), quiet: true,
+          apply: (s) => {
+            const note = { at: ddmm(s.today) + ' ' + nowHM(), who: s.user.name, text: text.slice(0, 500) };
+            const all = (s.followUps || []).concat(s.lost || [], ...(s.trialsToday || []).map((t) => t.nonBuyers || []));
+            all.filter((x) => x.id === id).forEach((x) => { x.notes = (x.notes || []).concat([note]); });
+          },
+        });
+        toast('💬 Комментарий сохранён');
+        vd.noting = null; vd.noteDraft = '';
+        render();
         break;
       }
       case 'buyCancel': vd.buying = null; render(); break;
@@ -2315,6 +2369,7 @@
       const G = document.getElementById('cxbSegs');
       if (G) G.innerHTML = cxbSegs(); // счётчики на кнопках — с учётом поиска
     }
+    if (t.name === 'note_text') vd.noteDraft = t.value;
     if (t.id === 'lostSearch') { vd.lq = t.value; vd.buying = vd.taking = null; const L = document.getElementById('lostList'); if (L) L.innerHTML = lostItems(); }
   });
 
