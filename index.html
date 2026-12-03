@@ -351,10 +351,24 @@
   const API_OLD = 'https://script.google.com/macros/s/AKfycbzTmChGoQKUjv7VCf8htMkyDKGHI4EVc0XYf6tjFCOwTHTV_pZGfgo_NBmyWabcXJqs/exec';
   // Новый быстрый сервер (Supabase). Пока строка пустая — все работают через Google.
   const API_NEW = 'https://twpdcttlhkqpfvopzjoq.supabase.co/functions/v1/barabashka';
-  // 'old' — по умолчанию Google, управляющий может включить новый сервер у себя на телефоне (кнопка внизу главной);
-  // 'new' — все на новом сервере (переключатель остаётся, чтобы при сбое вернуться на Google).
-  const API_DEFAULT = 'old';
-  const apiChoice = () => { let v = null; try { v = localStorage.getItem('barabashka:api'); } catch (e) { /* нет памяти */ } return API_NEW && (v || API_DEFAULT) === 'new' ? 'new' : 'old'; };
+  // 'new' — все на новом сервере (с 3.12.2026); 'old' — все на Google.
+  const API_DEFAULT = 'new';
+  // «Вернуть Google» (при сбое) действует 12 часов, потом телефон сам возвращается на новый сервер:
+  // когда одни сохраняют через Google, а другие через новый сервер, они не ждут друг друга — так надолго оставаться нельзя.
+  // Ключ новый: прежний выбор ('barabashka:api') не читаем — 3.12 все переехали.
+  const API_KEY = 'barabashka:server';
+  const API_OLD_FOR = 12 * 3600e3;
+  const apiOldUntil = () => {
+    let v = ''; try { v = localStorage.getItem(API_KEY) || ''; } catch (e) { /* нет памяти */ }
+    const m = /^old@(\d+)$/.exec(v);
+    return m && Date.now() - Number(m[1]) < API_OLD_FOR ? Number(m[1]) + API_OLD_FOR : 0;
+  };
+  const apiChoice = () => {
+    if (!API_NEW) return 'old';
+    if (apiOldUntil()) return 'old';
+    let v = ''; try { v = localStorage.getItem(API_KEY) || ''; } catch (e) { /* нет памяти */ }
+    return v === 'new' ? 'new' : API_DEFAULT;
+  };
   const API_URL = apiChoice() === 'new' ? API_NEW : API_OLD;
   // 🧪 Тестовый режим управляющего: записи с пометкой TEST видит только он, сообщения Telegram — только ему.
   // Удаляются потом меню таблицы «🎵 Школа → 🧪 Удалить записи тестового режима».
@@ -982,7 +996,7 @@
     h += `<button class="btn${sh.open ? '' : ' ghost'}" data-go="close" type="button">🏁 ${sh.open ? 'Закрыть смену и отправить отчёт' : 'Заполнить отчёт за день'}</button>`;
     if (homeIcon === 'missed' || homeIcon === 'unknown') h += '<button class="link center-link" type="button" data-act="addHome">📲 Добавить Барабашку на экран телефона</button>';
     if (u.isManager) h += `<button class="link center-link" type="button" data-act="testToggle">${TEST_MODE ? '🧪 Тестовый режим включён · выключить' : '🧪 Тестовый режим — потренироваться, не трогая настоящие данные'}</button>`;
-    if (u.isManager && API_NEW) h += `<button class="link center-link" type="button" data-act="apiSwitch">${apiChoice() === 'new' ? '⚡ Новый сервер включён · вернуть Google' : '⚡ Включить новый быстрый сервер на этом телефоне'}</button>`;
+    if (API_NEW && (u.isManager || apiChoice() === 'old')) h += `<button class="link center-link" type="button" data-act="apiSwitch">${apiChoice() === 'new' ? '⚡ Новый сервер · при сбое: вернуть Google на 12 часов' : apiOldUntil() ? '⚡ Сейчас через Google (до ' + new Date(apiOldUntil()).toTimeString().slice(0, 5) + ') · вернуть новый сервер' : '⚡ Включить новый быстрый сервер на этом телефоне'}</button>`;
     if (u.isManager) {
       h += '<div class="grid mgr" style="margin-top:12px">' + tile('day', '📅', 'Отчёты по дням', 'все за выбранный день') +
         tile('history', '🗂', 'История отчётов', 'каждого сотрудника') + tile('hours', '⏱', 'Часы работы', 'по дням и неделям') +
@@ -2137,9 +2151,9 @@
         break;
       }
       case 'apiSwitch': {
-        const next = apiChoice() === 'new' ? 'old' : 'new';
+        const next = apiChoice() === 'new' ? 'old@' + Date.now() : 'new';
         if (hasUnsaved()) { toast('Подождите, пока всё сохранится', true); break; }
-        try { localStorage.setItem('barabashka:api', next); } catch (e) { /* нет памяти */ }
+        try { localStorage.setItem(API_KEY, next); } catch (e) { /* нет памяти */ }
         location.reload();
         break;
       }
