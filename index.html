@@ -371,7 +371,10 @@
   let base = null;      // последнее состояние, пришедшее с сервера
   const queue = [];     // сохранения, которые ещё не дошли до сервера
   let sending = null;   // сохранение, которое отправляется прямо сейчас
-  let failed = null;    // {op, message} — что не сохранилось
+  let failed = null;    // {op, message} — что не сохранилось (первое из fails — оно на плашке)
+  const fails = [];     // всё, что не сохранилось: ни одно не теряется, плашка показывает по одному
+  function addFail(f) { fails.push(f); failed = fails[0]; }
+  function dropFail() { fails.shift(); failed = fails[0] || null; }
   let opSeq = 0;
   let backBound = false;
 
@@ -442,8 +445,8 @@
   }
 
   // ───────── связь с сервером ─────────
-  async function request(action, payload, opKey) {
-    const body = JSON.stringify({ action, initData: tg ? tg.initData : '', point: S ? S.point : store.get('point'), payload: payload || {}, test: TEST_MODE || undefined, opKey: opKey || undefined });
+  async function request(action, payload, opKey, point) {
+    const body = JSON.stringify({ action, initData: tg ? tg.initData : '', point: point || (S ? S.point : store.get('point')), payload: payload || {}, test: TEST_MODE || undefined, opKey: opKey || undefined });
     let res;
     try {
       res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body });
@@ -454,7 +457,9 @@
     }
     let data;
     try { data = await res.json(); } catch (e) {
-      throw new Error('Сервер ответил с ошибкой (' + res.status + '). Проверьте адрес веб-приложения в index.html.');
+      const err = new Error('Сервер ответил с ошибкой (' + res.status + '). Попробуйте ещё раз через минуту.');
+      err.retry = true; // Google временно отдал страницу ошибки — повтор безопасен (opKey)
+      throw err;
     }
     if (data.status === 'pending') {
       S = base = null;
@@ -464,7 +469,11 @@
       err.silent = true;
       throw err;
     }
-    if (!data.ok) throw new Error(data.error || 'Неизвестная ошибка');
+    if (!data.ok) {
+      const err = new Error(data.error || 'Неизвестная ошибка');
+      if (data.retry) err.retry = true; // сбой сервера, а не ошибка в данных
+      throw err;
+    }
     return data;
   }
   const READS = { init: true, day: true, summary: true, history: true, hours: true, dds: true, cxbase: true };
@@ -513,6 +522,7 @@
     S = s;
   }
   function updateBusy() {
+    persistOutbox();
     document.body.classList.toggle('busy', busy || refreshing || hasUnsaved());
     try {
       if (inTg && tg.isVersionAtLeast('6.2')) { if (hasUnsaved()) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); }
@@ -523,8 +533,41 @@
   // o.apply(s) — как изменение выглядит на экране сразу; o.label — что сохраняем; o.retry — {view, data}, чтобы открыть форму снова.
   // У каждого сохранения свой ключ: если ответ не дошёл и приложение отправит ещё раз, сервер не запишет второй раз.
   const newOpKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, '') + 'k';
+  // Несохранённое лежит и в памяти телефона: закрыли Telegram, телефон выгрузил приложение, пропала сеть —
+  // при следующем открытии Барабашка отправит это сама (ключ тот же, поэтому второй раз в таблицу не запишется).
+  const outboxKey = () => { const u = tg && tg.initDataUnsafe && tg.initDataUnsafe.user; return u && u.id ? 'barabashka:outbox:' + u.id + (TEST_MODE ? ':test' : '') : ''; };
+  const OUTBOX_DAYS = 3;
+  let outboxReady = false; // пока не прочитали, что осталось с прошлого раза, — не перезаписываем
+  function persistOutbox() {
+    const k = outboxKey();
+    if (!k || !outboxReady) return;
+    const ops = (sending ? [sending] : []).concat(queue, fails.map((f) => f.op));
+    const list = ops.filter((o) => o && o.key).map((o) => ({ action: o.action, payload: o.payload, key: o.key, point: o.point, ts: o.ts, label: o.label, retry: o.retry, quiet: o.quiet }));
+    let json = '';
+    try { json = list.length ? JSON.stringify(list) : ''; } catch (e) { json = JSON.stringify(list.map((o) => Object.assign({}, o, { retry: undefined }))); }
+    if (store.get(k) !== json) store.set(k, json);
+  }
+  /** При запуске: то, что не успело сохраниться в прошлый раз, — в очередь. */
+  function restoreOutbox() {
+    const k = outboxKey();
+    outboxReady = true;
+    if (!k) return 0;
+    let list = [];
+    try { list = JSON.parse(store.get(k) || '[]') || []; } catch (e) { list = []; }
+    const have = {};
+    (sending ? [sending] : []).concat(queue, fails.map((f) => f.op)).forEach((o) => { have[o.key] = true; });
+    const fresh = list.filter((o) => o && o.key && o.action && !have[o.key] && Date.now() - (o.ts || 0) < OUTBOX_DAYS * 864e5);
+    fresh.forEach((o) => queue.push(Object.assign({}, o, { tries: 0, seq: ++opSeq, restored: true })));
+    if (fresh.length) {
+      toast('⏳ Досохраняю с прошлого раза: ' + fresh.map((o) => o.label || 'изменение').join(', '));
+      derive();
+      updateBusy();
+      pump();
+    } else if (list.length) persistOutbox();
+    return fresh.length;
+  }
   function save(action, payload, o) {
-    queue.push(Object.assign({ action, payload, tries: 0, seq: ++opSeq, key: newOpKey() }, o || {}));
+    queue.push(Object.assign({ action, payload, tries: 0, seq: ++opSeq, key: newOpKey(), point: S ? S.point : store.get('point'), ts: Date.now() }, o || {}));
     derive();
     updateBusy();
     pump();
@@ -536,8 +579,8 @@
     const op = sending;
     let data = null, err = null;
     op.sent = true; // ушло на сервер хотя бы раз — дальше его не меняем (см. «+1»)
-    try { data = await request(op.action, op.payload, op.key); } catch (e) { err = e; }
-    if (err && err.network && op.tries < 3) {
+    try { data = await request(op.action, op.payload, op.key, op.point); } catch (e) { err = e; }
+    if (err && (err.network || err.retry) && op.tries < 3) {
       op.tries++;
       await sleep(1500 * op.tries);
       sending = null;
@@ -548,7 +591,7 @@
     sending = null;
     if (err) {
       if (!err.silent) {
-        failed = { op, message: err.message, network: !!err.network };
+        addFail({ op, message: err.message, network: !!(err.network || err.retry) });
         toast('Не сохранилось: ' + err.message, true);
         haptic('error');
       }
@@ -575,9 +618,10 @@
   }
   function failBanner() {
     if (!failed) return '';
-    return `<div class="card failbox"><b>⚠️ Не сохранилось: ${esc(failed.op.label || 'изменение')}</b><div class="sub">${esc(failed.message)}</div>
+    return `<div class="card failbox"><b>⚠️ Не сохранилось: ${esc(failed.op.label || 'изменение')}</b>${fails.length > 1 ? `<div class="hint">и ещё ${fails.length - 1} — покажу следующее, когда разберёмся с этим</div>` : ''}<div class="sub">${esc(failed.message)}</div>
       ${failed.network ? '<div class="hint" style="margin:-4px 0 8px">Возможно, запись всё-таки дошла. «Отправить ещё раз» безопасно: второй раз она не запишется.</div>' : ''}
-      <div class="row-btns">${failed.network ? '<button class="btn small" type="button" data-act="failResend">Отправить ещё раз</button>' : failed.op.retry ? '<button class="btn small" type="button" data-act="failOpen">Открыть и исправить</button>' : ''}<button class="btn small ghost" type="button" data-act="failClose">Понятно</button></div></div>`;
+      ${failed.network ? '' : '<div class="hint" style="margin:-4px 0 8px">Запись не потеряна: можно исправить и сохранить или отправить ещё раз как есть.</div>'}
+      <div class="row-btns">${!failed.network && failed.op.retry ? '<button class="btn small" type="button" data-act="failOpen">Открыть и исправить</button>' : ''}<button class="btn small${!failed.network && failed.op.retry ? ' ghost' : ''}" type="button" data-act="failResend">Отправить ещё раз</button><button class="btn small ghost" type="button" data-act="failClose">Понятно</button></div></div>`;
   }
   const pendingChip = '<span class="chip wait">⏳ сохраняется</span>';
   const tmpId = () => 'tmp' + (opSeq + 1);
@@ -1056,7 +1100,9 @@
 
   function vTrialForm() {
     const e = vd.edit;
-    if (!vd.nb) vd.nb = e ? e.nonBuyers.map((n) => Object.assign({}, n)) : [];
+    // orig — как было, когда открыли форму: сервер не тронет «что дальше» и напоминание, если их здесь не меняли
+    // (а коллега за это время мог перенести звонок или отметить «не купит»)
+    if (!vd.nb) vd.nb = e ? e.nonBuyers.map((n) => Object.assign({}, n, { orig: { next: n.next, remindDate: n.remindDate || '', remindTime: n.remindTime || '', comment: n.comment || '' } })) : [];
     if (!vd.by) vd.by = e ? e.buyers.map((b) => Object.assign({}, b)) : [];
     if (!vd.values) vd.values = e ? { teacher: e.teacher, came: String(e.came), bought: String(e.bought), comment: e.comment } : {};
     const teacherField = S.teachers.length ? select('teacher', 'Учитель', S.teachers, { req: true }) : input('teacher', 'Учитель', { req: true });
@@ -1111,9 +1157,10 @@
     return Array.from($app.querySelectorAll('.nb.no')).map((b) => {
       const i = b.dataset.i;
       const q = (n) => b.querySelector(`[name="${n}_${i}"]`);
+      const o = (vd.nb && vd.nb[i] && b.dataset.id && vd.nb[i].id === b.dataset.id && vd.nb[i].orig) || undefined;
       return {
         id: b.dataset.id || '', client: q('nb_client').value, reason: q('nb_reason').value, comment: q('nb_comment').value,
-        next: q('nb_next').value, remind: q('nb_next').value !== 'no' && !!q('nb_rt').value, remindDate: q('nb_rd').value, remindTime: q('nb_rt').value,
+        next: q('nb_next').value, remind: q('nb_next').value !== 'no' && !!q('nb_rt').value, remindDate: q('nb_rd').value, remindTime: q('nb_rt').value, orig: o,
       };
     });
   }
@@ -2044,11 +2091,14 @@
         break;
       }
       case 'cxCopy': { const ok = await copyText(tildaUrl()); toast(ok ? 'Адрес скопирован 📋' : 'Не получилось — выделите адрес вручную', !ok); break; }
-      case 'failOpen': { const r = failed && failed.op.retry; failed = null; if (r) go(r.view, r.data); else render(); break; }
-      case 'failClose': failed = null; render(); break;
+      case 'failOpen': { const r = failed && failed.op.retry; dropFail(); persistOutbox(); if (r) go(r.view, r.data); else render(); break; }
+      case 'failClose': {
+        if (failed && !(await confirmBox('Убрать «' + (failed.op.label || 'изменение') + '» без сохранения? Эта запись не попадёт в таблицу.'))) break;
+        dropFail(); persistOutbox(); render(); break;
+      }
       case 'failResend': {
         const op = failed && failed.op;
-        failed = null;
+        dropFail();
         if (op) { op.tries = 0; queue.unshift(op); derive(); updateBusy(); pump(); }
         render();
         break;
@@ -2420,12 +2470,14 @@
       S = base = cached;
       go(first);
       refreshInBackground(first);
+      restoreOutbox();
       return;
     }
     $app.innerHTML = '<div class="center"><div class="spinner"></div></div>';
     try {
       await api('init');
       go(first);
+      restoreOutbox();
     } catch (e) {
       if (!e.silent) screen('😕', 'Не получилось загрузить', esc(e.message), true);
     }
