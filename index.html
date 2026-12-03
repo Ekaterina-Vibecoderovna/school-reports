@@ -442,8 +442,8 @@
   }
 
   // ───────── связь с сервером ─────────
-  async function request(action, payload) {
-    const body = JSON.stringify({ action, initData: tg ? tg.initData : '', point: S ? S.point : store.get('point'), payload: payload || {}, test: TEST_MODE || undefined });
+  async function request(action, payload, opKey) {
+    const body = JSON.stringify({ action, initData: tg ? tg.initData : '', point: S ? S.point : store.get('point'), payload: payload || {}, test: TEST_MODE || undefined, opKey: opKey || undefined });
     let res;
     try {
       res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body });
@@ -521,8 +521,10 @@
 
   // ───────── сохранение в фоне: экран не ждёт сервер ─────────
   // o.apply(s) — как изменение выглядит на экране сразу; o.label — что сохраняем; o.retry — {view, data}, чтобы открыть форму снова.
+  // У каждого сохранения свой ключ: если ответ не дошёл и приложение отправит ещё раз, сервер не запишет второй раз.
+  const newOpKey = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, '') + 'k';
   function save(action, payload, o) {
-    queue.push(Object.assign({ action, payload, tries: 0, seq: ++opSeq }, o || {}));
+    queue.push(Object.assign({ action, payload, tries: 0, seq: ++opSeq, key: newOpKey() }, o || {}));
     derive();
     updateBusy();
     pump();
@@ -533,7 +535,8 @@
     sending = queue.shift();
     const op = sending;
     let data = null, err = null;
-    try { data = await request(op.action, op.payload); } catch (e) { err = e; }
+    op.sent = true; // ушло на сервер хотя бы раз — дальше его не меняем (см. «+1»)
+    try { data = await request(op.action, op.payload, op.key); } catch (e) { err = e; }
     if (err && err.network && op.tries < 3) {
       op.tries++;
       await sleep(1500 * op.tries);
@@ -545,7 +548,7 @@
     sending = null;
     if (err) {
       if (!err.silent) {
-        failed = { op, message: err.message };
+        failed = { op, message: err.message, network: !!err.network };
         toast('Не сохранилось: ' + err.message, true);
         haptic('error');
       }
@@ -573,7 +576,8 @@
   function failBanner() {
     if (!failed) return '';
     return `<div class="card failbox"><b>⚠️ Не сохранилось: ${esc(failed.op.label || 'изменение')}</b><div class="sub">${esc(failed.message)}</div>
-      <div class="row-btns">${failed.op.retry ? '<button class="btn small" type="button" data-act="failOpen">Открыть и исправить</button>' : ''}<button class="btn small ghost" type="button" data-act="failClose">Понятно</button></div></div>`;
+      ${failed.network ? '<div class="hint" style="margin:-4px 0 8px">Возможно, запись всё-таки дошла. «Отправить ещё раз» безопасно: второй раз она не запишется.</div>' : ''}
+      <div class="row-btns">${failed.network ? '<button class="btn small" type="button" data-act="failResend">Отправить ещё раз</button>' : failed.op.retry ? '<button class="btn small" type="button" data-act="failOpen">Открыть и исправить</button>' : ''}<button class="btn small ghost" type="button" data-act="failClose">Понятно</button></div></div>`;
   }
   const pendingChip = '<span class="chip wait">⏳ сохраняется</span>';
   const tmpId = () => 'tmp' + (opSeq + 1);
@@ -2042,13 +2046,20 @@
       case 'cxCopy': { const ok = await copyText(tildaUrl()); toast(ok ? 'Адрес скопирован 📋' : 'Не получилось — выделите адрес вручную', !ok); break; }
       case 'failOpen': { const r = failed && failed.op.retry; failed = null; if (r) go(r.view, r.data); else render(); break; }
       case 'failClose': failed = null; render(); break;
+      case 'failResend': {
+        const op = failed && failed.op;
+        failed = null;
+        if (op) { op.tries = 0; queue.unshift(op); derive(); updateBusy(); pump(); }
+        render();
+        break;
+      }
       case 'ddsCh': vd.ch = el.dataset.value; render(); break;
       case 'reg': {
         const d = Number(el.dataset.d);
         if (!S.shift.open || (d < 0 && !(S.shift.regs > 0))) break;
         // быстрые нажатия складываются в одно сохранение
         const last = queue[queue.length - 1];
-        if (last && last.action === 'reg') { last.payload.delta += d; if (!last.payload.delta) queue.pop(); derive(); updateBusy(); } else {
+        if (last && last.action === 'reg' && !last.sent) { last.payload.delta += d; if (!last.payload.delta) queue.pop(); derive(); updateBusy(); } else {
           const payload = { delta: d };
           save('reg', payload, { label: 'счётчик записей на пробное', quiet: true,
             apply: (s) => { if (s.shift.open) s.shift.regs = Math.max(0, (s.shift.regs || 0) + payload.delta); } });
